@@ -14,6 +14,7 @@ pub mod event_handler;
 pub mod game_mode;
 pub mod legal_actions;
 pub mod player;
+pub mod resume;
 pub mod wall;
 use event_handler::GameStateEventHandler;
 use game_mode::GameModeConfig;

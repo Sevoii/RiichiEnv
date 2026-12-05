@@ -32,6 +32,19 @@ class WallLayout:
     def from_permutation(perm: list[int]) -> WallLayout: ...
     def to_permutation(self) -> list[int]: ...
 
+class RemainingWall:
+    """The tiles still in the wall in the middle of a round."""
+
+    def __init__(self, live: list[int], rinshan: list[int], dora_ind: list[int], ura_ind: list[int]) -> None: ...
+    @property
+    def live(self) -> list[int]: ...
+    @property
+    def rinshan(self) -> list[int]: ...
+    @property
+    def dora_ind(self) -> list[int]: ...
+    @property
+    def ura_ind(self) -> list[int]: ...
+
 def round_wall(game_seed: int, round_wind: int, kyoku: int, honba: int) -> list[int]:
     """The wall of a round as a pure function of the game seed and the round (``load_wall`` format)."""
 
@@ -864,8 +877,22 @@ class RiichiEnv:
     def reset(
         self, oya: int | None = None, honba: int | None = None, *args: Any, **kwargs: Any
     ) -> dict[int, Observation]: ...
+    def start_round(
+        self,
+        layout: WallLayout,
+        scores: list[int],
+        round_wind: int,
+        oya: int,
+        honba: int = 0,
+        kyotaku: int = 0,
+        kyoku: int | None = None,
+    ) -> dict[int, Observation]:
+        """Start any round (4-player) from ``layout``; ``kyoku``, if given, must be ``oya + 1``."""
     def get_wall_layout(self) -> WallLayout | None:
         """The layout the current round was dealt from; ``None`` in event mode."""
+    def get_remaining_wall(self) -> RemainingWall: ...
+    def start_from_events(self, events: list[dict[str, Any] | str], remaining: RemainingWall) -> dict[int, Observation]:
+        """Resume a round from its mjai events so far (unmasked, ``start_kyoku`` first) and the wall left."""
     def step(self, actions: dict[int, Action | Action3P]) -> dict[int, Observation]: ...
     def done(self) -> bool: ...
     def get_observations(self, players: list[int] | None = None) -> dict[int, Observation]: ...
@@ -920,6 +947,7 @@ __all__ = [
     "GameRule",
     "SeedMode",
     "WallLayout",
+    "RemainingWall",
     "round_wall",
     "WinResult",
     "HandEvaluator",

@@ -1,5 +1,5 @@
 use pyo3::IntoPyObject;
-use pyo3::exceptions::PyNotImplementedError;
+use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
 use std::collections::HashMap;
 
@@ -28,6 +28,7 @@ use riichienv_core::replay::MjaiEvent;
 use riichienv_core::rule::GameRule;
 use riichienv_core::state::GameState;
 use riichienv_core::state::legal_actions::GameStateLegalActions;
+use riichienv_core::state::resume::RemainingWall;
 use riichienv_core::state::wall::WallLayout;
 use riichienv_core::state_3p::legal_actions::GameState3PLegalActions;
 use riichienv_core::types::{Meld, WinResult};
@@ -870,6 +871,44 @@ impl RiichiEnv {
         self.get_obs_py(py, Some(active))
     }
 
+    /// Start any round from `layout` (a `WallLayout`), keeping the game seed.
+    ///
+    /// Like `reset(wall=layout.to_permutation(), ...)`, but with `kyoku` checked
+    /// against `oya` (`kyoku == oya + 1`). 4-player games only.
+    #[pyo3(signature = (layout, scores, round_wind, oya, honba=0, kyotaku=0, kyoku=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_round<'py>(
+        &mut self,
+        py: Python<'py>,
+        layout: &WallLayout,
+        scores: Vec<i32>,
+        round_wind: u8,
+        oya: u8,
+        honba: u8,
+        kyotaku: u32,
+        kyoku: Option<u8>,
+    ) -> PyResult<Py<PyAny>> {
+        if let Some(k) = kyoku
+            && k != oya.wrapping_add(1)
+        {
+            return Err(PyValueError::new_err(format!(
+                "kyoku {k} does not match oya {oya} (kyoku must be oya + 1)"
+            )));
+        }
+        let scores: [i32; 4] = scores.try_into().map_err(|v: Vec<i32>| {
+            PyValueError::new_err(format!("scores needs 4 values, got {}", v.len()))
+        })?;
+        let GameStateVariant::FourPlayer(s) = &mut self.variant else {
+            return Err(PyNotImplementedError::new_err(
+                "start_round is 4-player only",
+            ));
+        };
+        s.start_round(layout, scores, round_wind, oya, honba, kyotaku)
+            .map_err(PyValueError::new_err)?;
+        let active = s.active_players.clone();
+        self.get_obs_py(py, Some(active))
+    }
+
     /// The `WallLayout` the current round was dealt from, or `None` in event mode.
     pub fn get_wall_layout(&self) -> PyResult<Option<WallLayout>> {
         match &self.variant {
@@ -878,6 +917,50 @@ impl RiichiEnv {
                 "get_wall_layout is 4-player only",
             )),
         }
+    }
+
+    /// The tiles still in the wall, as a `RemainingWall` (not valid in event mode).
+    pub fn get_remaining_wall(&self) -> PyResult<RemainingWall> {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => Ok(s.remaining_wall()),
+            GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
+                "get_remaining_wall is 4-player only",
+            )),
+        }
+    }
+
+    /// Resume a round from its mjai events so far (`start_kyoku` first, nothing masked)
+    /// and a `RemainingWall`. The events are replayed through the engine, so the env
+    /// ends up in a normal playable state at the next decision. Raises `ValueError`
+    /// when the events and the remaining wall do not fit together.
+    pub fn start_from_events<'py>(
+        &mut self,
+        py: Python<'py>,
+        events: Vec<Py<PyAny>>,
+        remaining: &RemainingWall,
+    ) -> PyResult<Py<PyAny>> {
+        let json = py.import("json")?;
+        let mut values = Vec::with_capacity(events.len());
+        for e in events {
+            let text: String = if let Ok(s) = e.extract::<String>(py) {
+                s
+            } else {
+                json.call_method1("dumps", (e,))?.extract()?
+            };
+            values.push(
+                serde_json::from_str::<serde_json::Value>(&text)
+                    .map_err(|e| PyValueError::new_err(format!("JSON Parse Error: {e}")))?,
+            );
+        }
+        let GameStateVariant::FourPlayer(s) = &mut self.variant else {
+            return Err(PyNotImplementedError::new_err(
+                "start_from_events is 4-player only",
+            ));
+        };
+        s.start_from_events(&values, remaining)
+            .map_err(PyValueError::new_err)?;
+        let active = s.active_players.clone();
+        self.get_obs_py(py, Some(active))
     }
 
     pub fn _get_legal_actions(&mut self, pid: u8) -> Vec<Action> {
