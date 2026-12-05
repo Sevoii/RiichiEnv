@@ -1,4 +1,5 @@
 use pyo3::IntoPyObject;
+use pyo3::exceptions::PyNotImplementedError;
 use pyo3::prelude::*;
 use std::collections::HashMap;
 
@@ -27,6 +28,7 @@ use riichienv_core::replay::MjaiEvent;
 use riichienv_core::rule::GameRule;
 use riichienv_core::state::GameState;
 use riichienv_core::state::legal_actions::GameStateLegalActions;
+use riichienv_core::state::wall::WallLayout;
 use riichienv_core::state_3p::legal_actions::GameState3PLegalActions;
 use riichienv_core::types::{Meld, WinResult};
 
@@ -866,6 +868,16 @@ impl RiichiEnv {
 
         let active = with_variant!(self, |s| s.active_players.clone());
         self.get_obs_py(py, Some(active))
+    }
+
+    /// The `WallLayout` the current round was dealt from, or `None` in event mode.
+    pub fn get_wall_layout(&self) -> PyResult<Option<WallLayout>> {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => Ok(s.wall.layout.clone()),
+            GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
+                "get_wall_layout is 4-player only",
+            )),
+        }
     }
 
     pub fn _get_legal_actions(&mut self, pid: u8) -> Vec<Action> {

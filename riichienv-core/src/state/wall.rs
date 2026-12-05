@@ -18,6 +18,9 @@ pub struct WallState {
     pub salt: String,
     pub seed: Option<u64>,
     pub hand_index: u64,
+    /// The 136-tile permutation this round was dealt from, as a [`WallLayout`].
+    /// `None` when the wall was not loaded as a full permutation (event mode).
+    pub layout: Option<WallLayout>,
 }
 
 impl WallState {
@@ -32,6 +35,7 @@ impl WallState {
             salt: String::new(),
             seed,
             hand_index: 0,
+            layout: None,
         }
     }
 
@@ -64,6 +68,7 @@ impl WallState {
 
         w.reverse();
         self.tiles = w;
+        self.record_layout();
 
         self.dora_indicators.clear();
         if self.tiles.len() > 5 {
@@ -90,6 +95,7 @@ impl WallState {
         let mut t = tiles;
         t.reverse();
         self.tiles = t;
+        self.record_layout();
         self.dora_indicators.clear();
         if self.tiles.len() > 5 {
             self.dora_indicators.push(self.tiles[4]);
@@ -97,6 +103,14 @@ impl WallState {
         self.rinshan_draw_count = 0;
         self.pending_kan_dora_count = 0;
         self.drawable_count = 0;
+    }
+}
+
+impl WallState {
+    /// Remember the freshly loaded wall as a layout, if it is a full permutation.
+    fn record_layout(&mut self) {
+        let perm: Vec<u8> = self.tiles.iter().rev().copied().collect();
+        self.layout = WallLayout::from_permutation(&perm).ok();
     }
 }
 
@@ -128,6 +142,8 @@ pub enum SeedMode {
 
 /// Number of tiles in a 4-player wall.
 pub const WALL_SIZE: usize = 136;
+/// Tiles that can be drawn from the live wall: 136 - 52 (haipai) - 4 (rinshan) - 10 (dora, ura).
+pub const LIVE_WALL_SIZE: usize = 70;
 
 const WALL_SEED_DOMAIN: &[u8] = b"riichienv-wall-v1";
 
@@ -168,6 +184,249 @@ pub fn round_wall(game_seed: u64, round_wind: u8, kyoku: u8, honba: u8) -> Vec<u
         w.swap(i, j);
     }
     w
+}
+
+/// Why a [`WallLayout`] or a permutation is not valid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WallLayoutError {
+    /// A section has the wrong number of tiles.
+    Length {
+        what: &'static str,
+        expected: usize,
+        got: usize,
+    },
+    /// A tile id is outside `0..136`.
+    OutOfRange(u8),
+    /// A tile id appears more than once.
+    Duplicate(u8),
+}
+
+impl std::fmt::Display for WallLayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Length {
+                what,
+                expected,
+                got,
+            } => {
+                write!(f, "{what} must have {expected} tiles, got {got}")
+            }
+            Self::OutOfRange(t) => write!(f, "tile {t} is outside 0..136"),
+            Self::Duplicate(t) => write!(f, "tile {t} appears more than once"),
+        }
+    }
+}
+
+impl std::error::Error for WallLayoutError {}
+
+/// The tiles of a round by role: where they were dealt and where they will be drawn.
+///
+/// A layout holds each of the 136 tiles exactly once. It is a bijective view of the
+/// 136-permutation `w` that `load_wall` takes, where the engine deals and draws from
+/// the front of `w`:
+///
+/// | positions in `w`        | role                                                          |
+/// |-------------------------|---------------------------------------------------------------|
+/// | `16r + 4j + k`, r<3     | haipai: round `r`, seat `j` from oya, k-th tile               |
+/// | `48 + j`                | haipai: 13th tile of seat `j` from oya                        |
+/// | `52 .. 122` (70 tiles)  | live wall in draw order, `52` = oya's first draw              |
+/// | `135, 134, 133, 132`    | rinshan tiles in draw order                                   |
+/// | `131, 129, 127, 125, 123` | dora indicators 1..5                                        |
+/// | `130, 128, 126, 124, 122` | ura indicators 1..5 (ura `i` lies under dora indicator `i`) |
+///
+/// `haipai[j]` is the 13 tiles of the seat `(oya + j) % 4`. After `k` kans only the
+/// first `70 - k` live tiles are drawn; the rest move to the end of the dead wall.
+#[cfg_attr(
+    feature = "python",
+    pyo3::pyclass(module = "riichienv._riichienv", from_py_object, eq, frozen)
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WallLayout {
+    pub haipai: [[u8; 13]; 4],
+    pub live: Vec<u8>,
+    pub rinshan: [u8; 4],
+    pub dora_ind: [u8; 5],
+    pub ura_ind: [u8; 5],
+}
+
+impl WallLayout {
+    /// Split a 136-permutation (`load_wall` format) into its sections.
+    pub fn from_permutation(w: &[u8]) -> Result<Self, WallLayoutError> {
+        check_permutation(w)?;
+        let mut haipai = [[0u8; 13]; 4];
+        for (j, hand) in haipai.iter_mut().enumerate() {
+            for (n, slot) in hand.iter_mut().enumerate() {
+                *slot = if n < 12 {
+                    w[16 * (n / 4) + 4 * j + n % 4]
+                } else {
+                    w[48 + j]
+                };
+            }
+        }
+        Ok(Self {
+            haipai,
+            live: w[52..52 + LIVE_WALL_SIZE].to_vec(),
+            rinshan: std::array::from_fn(|i| w[135 - i]),
+            dora_ind: std::array::from_fn(|i| w[131 - 2 * i]),
+            ura_ind: std::array::from_fn(|i| w[130 - 2 * i]),
+        })
+    }
+
+    /// Check that the sections have the right sizes and hold each tile once.
+    pub fn validate(&self) -> Result<(), WallLayoutError> {
+        if self.live.len() != LIVE_WALL_SIZE {
+            return Err(WallLayoutError::Length {
+                what: "live",
+                expected: LIVE_WALL_SIZE,
+                got: self.live.len(),
+            });
+        }
+        self.to_permutation().map(|_| ())
+    }
+
+    /// Join the sections into a 136-permutation (`load_wall` format).
+    pub fn to_permutation(&self) -> Result<Vec<u8>, WallLayoutError> {
+        if self.live.len() != LIVE_WALL_SIZE {
+            return Err(WallLayoutError::Length {
+                what: "live",
+                expected: LIVE_WALL_SIZE,
+                got: self.live.len(),
+            });
+        }
+        let mut w = vec![0u8; WALL_SIZE];
+        for (j, hand) in self.haipai.iter().enumerate() {
+            for (n, &t) in hand.iter().enumerate() {
+                let pos = if n < 12 {
+                    16 * (n / 4) + 4 * j + n % 4
+                } else {
+                    48 + j
+                };
+                w[pos] = t;
+            }
+        }
+        w[52..52 + LIVE_WALL_SIZE].copy_from_slice(&self.live);
+        for i in 0..4 {
+            w[135 - i] = self.rinshan[i];
+        }
+        for i in 0..5 {
+            w[131 - 2 * i] = self.dora_ind[i];
+            w[130 - 2 * i] = self.ura_ind[i];
+        }
+        check_permutation(&w)?;
+        Ok(w)
+    }
+}
+
+fn check_permutation(w: &[u8]) -> Result<(), WallLayoutError> {
+    if w.len() != WALL_SIZE {
+        return Err(WallLayoutError::Length {
+            what: "wall",
+            expected: WALL_SIZE,
+            got: w.len(),
+        });
+    }
+    let mut seen = [false; WALL_SIZE];
+    for &t in w {
+        let slot = seen
+            .get_mut(t as usize)
+            .ok_or(WallLayoutError::OutOfRange(t))?;
+        if *slot {
+            return Err(WallLayoutError::Duplicate(t));
+        }
+        *slot = true;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "python")]
+#[pyo3::pymethods]
+impl WallLayout {
+    /// `haipai` is 4 hands of 13 tiles (seat order from oya).
+    #[new]
+    fn py_new(
+        haipai: Vec<Vec<u8>>,
+        live: Vec<u8>,
+        rinshan: Vec<u8>,
+        dora_ind: Vec<u8>,
+        ura_ind: Vec<u8>,
+    ) -> pyo3::PyResult<Self> {
+        let bad = |e: String| pyo3::exceptions::PyValueError::new_err(e);
+        let hands: Vec<[u8; 13]> = haipai
+            .into_iter()
+            .map(|h| {
+                <[u8; 13]>::try_from(h)
+                    .map_err(|h| bad(format!("haipai hand needs 13 tiles, got {}", h.len())))
+            })
+            .collect::<Result<_, _>>()?;
+        let layout = Self {
+            haipai: <[[u8; 13]; 4]>::try_from(hands)
+                .map_err(|h| bad(format!("haipai needs 4 hands, got {}", h.len())))?,
+            live,
+            rinshan: <[u8; 4]>::try_from(rinshan)
+                .map_err(|v| bad(format!("rinshan needs 4 tiles, got {}", v.len())))?,
+            dora_ind: <[u8; 5]>::try_from(dora_ind)
+                .map_err(|v| bad(format!("dora_ind needs 5 tiles, got {}", v.len())))?,
+            ura_ind: <[u8; 5]>::try_from(ura_ind)
+                .map_err(|v| bad(format!("ura_ind needs 5 tiles, got {}", v.len())))?,
+        };
+        layout.validate().map_err(|e| bad(e.to_string()))?;
+        Ok(layout)
+    }
+
+    /// Split a 136-permutation (`load_wall` format).
+    #[staticmethod]
+    #[pyo3(name = "from_permutation")]
+    fn py_from_permutation(perm: Vec<u8>) -> pyo3::PyResult<Self> {
+        Self::from_permutation(&perm)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    }
+
+    /// Join into a 136-permutation (`load_wall` format).
+    #[pyo3(name = "to_permutation")]
+    fn py_to_permutation(&self) -> pyo3::PyResult<Vec<u32>> {
+        self.to_permutation()
+            .map(|w| w.into_iter().map(u32::from).collect())
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    }
+
+    #[getter]
+    fn haipai(&self) -> Vec<Vec<u32>> {
+        self.haipai
+            .iter()
+            .map(|h| h.iter().map(|&t| t as u32).collect())
+            .collect()
+    }
+
+    #[getter]
+    fn live(&self) -> Vec<u32> {
+        self.live.iter().map(|&t| t as u32).collect()
+    }
+
+    #[getter]
+    fn rinshan(&self) -> Vec<u32> {
+        self.rinshan.iter().map(|&t| t as u32).collect()
+    }
+
+    #[getter]
+    fn dora_ind(&self) -> Vec<u32> {
+        self.dora_ind.iter().map(|&t| t as u32).collect()
+    }
+
+    #[getter]
+    fn ura_ind(&self) -> Vec<u32> {
+        self.ura_ind.iter().map(|&t| t as u32).collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "WallLayout(haipai={:?}, live=<{} tiles>, rinshan={:?}, dora_ind={:?}, ura_ind={:?})",
+            self.haipai,
+            self.live.len(),
+            self.rinshan,
+            self.dora_ind,
+            self.ura_ind
+        )
+    }
 }
 
 /// Python access to [`round_wall`].

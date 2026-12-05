@@ -12,6 +12,26 @@ class SeedMode:
     PerRound: SeedMode
     Legacy: SeedMode
 
+class WallLayout:
+    """The 136 tiles of a round by role; see ``round_wall`` and ``riichienv-core/src/state/wall.rs``."""
+
+    def __init__(
+        self, haipai: list[list[int]], live: list[int], rinshan: list[int], dora_ind: list[int], ura_ind: list[int]
+    ) -> None: ...
+    @property
+    def haipai(self) -> list[list[int]]: ...
+    @property
+    def live(self) -> list[int]: ...
+    @property
+    def rinshan(self) -> list[int]: ...
+    @property
+    def dora_ind(self) -> list[int]: ...
+    @property
+    def ura_ind(self) -> list[int]: ...
+    @staticmethod
+    def from_permutation(perm: list[int]) -> WallLayout: ...
+    def to_permutation(self) -> list[int]: ...
+
 def round_wall(game_seed: int, round_wind: int, kyoku: int, honba: int) -> list[int]:
     """The wall of a round as a pure function of the game seed and the round (``load_wall`` format)."""
 
@@ -844,6 +864,8 @@ class RiichiEnv:
     def reset(
         self, oya: int | None = None, honba: int | None = None, *args: Any, **kwargs: Any
     ) -> dict[int, Observation]: ...
+    def get_wall_layout(self) -> WallLayout | None:
+        """The layout the current round was dealt from; ``None`` in event mode."""
     def step(self, actions: dict[int, Action | Action3P]) -> dict[int, Observation]: ...
     def done(self) -> bool: ...
     def get_observations(self, players: list[int] | None = None) -> dict[int, Observation]: ...
@@ -897,6 +919,7 @@ __all__ = [
     "ActionType",
     "GameRule",
     "SeedMode",
+    "WallLayout",
     "round_wall",
     "WinResult",
     "HandEvaluator",

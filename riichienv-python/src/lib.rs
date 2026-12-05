@@ -63,6 +63,7 @@ fn _riichienv(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<riichienv_core::replay::WinResultContextIterator>()?;
     m.add_class::<riichienv_core::rule::GameRule>()?;
     m.add_class::<riichienv_core::rule::SeedMode>()?;
+    m.add_class::<riichienv_core::state::wall::WallLayout>()?;
     m.add_class::<riichienv_core::yaku::Yaku>()?;
 
     // Env classes
