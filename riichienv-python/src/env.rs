@@ -851,7 +851,7 @@ impl RiichiEnv {
 
         with_variant_mut!(self, |s| {
             if let Some(sd) = seed {
-                s.seed = Some(sd);
+                s.set_seed(Some(sd));
             }
             s.reset();
             s._initialize_round(

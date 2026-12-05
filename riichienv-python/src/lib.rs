@@ -62,6 +62,7 @@ fn _riichienv(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<riichienv_core::replay::WinResultContext>()?;
     m.add_class::<riichienv_core::replay::WinResultContextIterator>()?;
     m.add_class::<riichienv_core::rule::GameRule>()?;
+    m.add_class::<riichienv_core::rule::SeedMode>()?;
     m.add_class::<riichienv_core::yaku::Yaku>()?;
 
     // Env classes
@@ -73,6 +74,10 @@ fn _riichienv(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<riichienv_core::observation_3p::Observation3P>()?;
     m.add_class::<env::RiichiEnv>()?;
 
+    m.add_function(wrap_pyfunction!(
+        riichienv_core::state::wall::round_wall_py,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(calculate_score_py, m)?)?;
     m.add_function(wrap_pyfunction!(parse_hand_py, m)?)?;
     m.add_function(wrap_pyfunction!(parse_tile_py, m)?)?;

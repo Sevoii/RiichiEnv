@@ -11,6 +11,7 @@ from ._riichienv import (
     Phase,
     RiichiEnv,
     Score,
+    SeedMode,
     Wind,
     WinResult,
     WinResultContext,
@@ -23,6 +24,7 @@ from ._riichienv import (
     get_yaku_by_id,
     parse_hand,
     parse_tile,
+    round_wall,
 )
 from .action import Action, Action3P, ActionType
 from .game_mode import GameType
@@ -68,6 +70,8 @@ __all__ = [
     "ActionType",
     "RiichiEnv",
     "GameRule",
+    "SeedMode",
+    "round_wall",
     "Phase",
     "GameType",
     "WinResult",

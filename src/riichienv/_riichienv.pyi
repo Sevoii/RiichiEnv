@@ -6,6 +6,15 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from riichienv.visualizer import GameViewer
 
+class SeedMode:
+    """How a seeded game derives each round's wall."""
+
+    PerRound: SeedMode
+    Legacy: SeedMode
+
+def round_wall(game_seed: int, round_wind: int, kyoku: int, honba: int) -> list[int]:
+    """The wall of a round as a pure function of the game seed and the round (``load_wall`` format)."""
+
 class GameRule:
     allows_ron_on_ankan_for_kokushi_musou: bool
     is_kokushi_musou_13machi_double: bool
@@ -17,6 +26,7 @@ class GameRule:
     kuikae_forbidden: bool
     dealer_first_discard_is_tedashi: bool
     heavenly_hand_picks_best_win_tile: bool
+    seed_mode: SeedMode
     def __init__(
         self,
         allows_ron_on_ankan_for_kokushi_musou: bool = False,
@@ -29,6 +39,7 @@ class GameRule:
         kuikae_forbidden: bool = True,
         dealer_first_discard_is_tedashi: bool = False,
         heavenly_hand_picks_best_win_tile: bool = False,
+        seed_mode: SeedMode = ...,
     ) -> None: ...
     @staticmethod
     def default_tenhou() -> GameRule: ...
@@ -885,6 +896,8 @@ __all__ = [
     "Action3P",
     "ActionType",
     "GameRule",
+    "SeedMode",
+    "round_wall",
     "WinResult",
     "HandEvaluator",
     "HandEvaluator3P",
