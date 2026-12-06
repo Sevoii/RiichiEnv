@@ -185,6 +185,35 @@ env = RiichiEnv(game_mode="4p-red-half", rule=rule_custom)
 
 Detailed mechanic flags (like `allows_ron_on_ankan_for_kokushi_musou`) are defined in the `GameRule` struct. See [RULES.md](docs/RULES.md) for a full list of configurable options.
 
+##### Stable draw wall (`stable_wall`, for duplicate play)
+
+In a duplicate evaluation several agents play the same wall (same `seed`, seats rotated). Normally a chi, pon or kan
+skips the draws of the seats it jumps over, so after the first call every later seat draws a different tile and the
+games are no longer comparable. With `GameRule(seed_mode=SeedMode.PerRound, stable_wall=True)` (default `False`;
+four-player games only: `RiichiEnv` raises `ValueError` for a 3-player game mode with this rule) each seat draws from its own queue instead:
+
+* The 70 live tiles are split into four queues in the normal turn order: the tile that would be the `d`-th draw goes to
+  seat `(oya + d % 4) % 4`, at position `d // 4` of its queue (18 tiles for the two seats from oya, 17 for the others).
+  A seat's `k`-th draw is the `k`-th tile of its queue, whatever the other seats call. With no calls the draws are
+  exactly those of the plain engine (ankan and kakan do not skip anybody).
+* The round still ends when the total of live draws reaches 70 minus the kans, so haitei, houtei and the exhaustive
+  draw come at the same time as in the plain engine.
+* **Overflow.** Calls skip draws, so a seat can run out of queue before the wall is empty. It then takes the *last*
+  tile of the queue that has the most tiles left (ties: the first of those after it in turn order). Taking from the
+  back leaves the victim's own next draws unchanged until it runs out too.
+* **Kans.** The 1st to 4th kan make the last tile of the queue of the seat at offset 1, 0, 3, 2 from oya unreachable
+  (the owners of the last plain wall tiles); an empty queue is skipped.
+* Rinshan tiles and dora / ura indicators are unchanged.
+
+Over 1000 random and 1000 greedy (always-call) single rounds about 2% of the live draws differ from what the seat would
+have drawn if nobody called (78% on the plain wall); overflow, which only touches the last draws of a round, happens in
+about 80% of the rounds that reach the end of the wall (`scripts/stable_wall_overflow.py`).
+
+`env.oracle_snapshot().seat_queues` and `env.get_remaining_wall().seat_queues` give what each seat will draw next
+(`None` without the rule); `live_wall` / `RemainingWall.live` then list the same tiles interleaved as a game without
+calls would draw them, which is not the draw order after calls. `start_from_events` needs the `seat_queues` of the
+`RemainingWall` under the rule, and they must interleave (from oya, then the kan tiles) to exactly `RemainingWall.live`, otherwise it raises `ValueError` and leaves the env as it was. Observations never contain a queue.
+
 ### Tile Conversion & Hand Parsing
 
 Standardize between various tile formats (136-tile, MPSZ, MJAI) and easily parse hand strings.

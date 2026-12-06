@@ -162,6 +162,13 @@ impl GameState3P {
         state
     }
 
+    /// Re-seed the game; the shuffle counter starts over.
+    pub fn set_seed(&mut self, seed: Option<u64>) {
+        self.seed = seed;
+        self.wall.seed = seed;
+        self.wall.hand_index = 0;
+    }
+
     /// Clear logs and event counters in preparation for a new game.
     /// Call `_initialize_round()` afterwards to set up the first round.
     pub fn reset(&mut self) {

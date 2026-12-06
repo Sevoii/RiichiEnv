@@ -1,4 +1,5 @@
 use pyo3::IntoPyObject;
+use pyo3::exceptions::{PyNotImplementedError, PyValueError};
 use pyo3::prelude::*;
 use std::collections::HashMap;
 
@@ -27,6 +28,11 @@ use riichienv_core::replay::MjaiEvent;
 use riichienv_core::rule::GameRule;
 use riichienv_core::state::GameState;
 use riichienv_core::state::legal_actions::GameStateLegalActions;
+use riichienv_core::state::mjai_output::MjaiOptions;
+use riichienv_core::state::oracle::OracleSnapshot;
+use riichienv_core::state::results::RoundResult;
+use riichienv_core::state::resume::RemainingWall;
+use riichienv_core::state::wall::WallLayout;
 use riichienv_core::state_3p::legal_actions::GameState3PLegalActions;
 use riichienv_core::types::{Meld, WinResult};
 
@@ -80,7 +86,8 @@ pub struct RiichiEnv {
 #[pymethods]
 impl RiichiEnv {
     #[new]
-    #[pyo3(signature = (game_mode=None, skip_mjai_logging=false, seed=None, round_wind=None, rule=None, validate_actions=false))]
+    #[pyo3(signature = (game_mode=None, skip_mjai_logging=false, seed=None, round_wind=None, rule=None, validate_actions=false, strict_mjai=false, names=None, kyoku_first=None, aka_flag=None))]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         game_mode: Option<Bound<'_, PyAny>>,
         skip_mjai_logging: bool,
@@ -88,6 +95,10 @@ impl RiichiEnv {
         round_wind: Option<u8>,
         rule: Option<GameRule>,
         validate_actions: bool,
+        strict_mjai: bool,
+        names: Option<Vec<String>>,
+        kyoku_first: Option<u8>,
+        aka_flag: Option<bool>,
     ) -> PyResult<Self> {
         let gt = if let Some(val) = game_mode {
             if let Ok(s) = val.extract::<String>() {
@@ -107,17 +118,69 @@ impl RiichiEnv {
             0
         };
 
+        let rule = rule.unwrap_or_default();
+        rule.check_players(if gt >= 3 { 3 } else { 4 })
+            .map_err(PyValueError::new_err)?;
         let mut env = RiichiEnv {
             variant: GameStateVariant::new(
                 gt,
                 skip_mjai_logging,
                 seed,
                 round_wind.unwrap_or(0),
-                rule.unwrap_or_default(),
+                rule,
             ),
         };
         with_variant_mut!(env, |s| s.validate_actions = validate_actions);
+        if strict_mjai || names.is_some() || kyoku_first.is_some() || aka_flag.is_some() {
+            env.set_mjai_options(strict_mjai, names, kyoku_first, aka_flag)?;
+        }
         Ok(env)
+    }
+
+    /// Set how the mjai log is written (4-player games only).
+    ///
+    /// `names`, `kyoku_first` and `aka_flag` are the fields of the `start_game` event;
+    /// each is written when set. With `strict_mjai`, the log has the standard mjai shape:
+    /// `ryukyoku.reason`, `hora.tsumo` and `ankan.pai` are dropped, and `start_game`
+    /// always has its fields (`Player 0`..`Player 3`, `0` and `True` when unset).
+    /// The `start_game` event already in the log is rewritten; later events follow the
+    /// new options. The defaults leave the log as it was.
+    #[pyo3(signature = (strict_mjai=false, names=None, kyoku_first=None, aka_flag=None))]
+    pub fn set_mjai_options(
+        &mut self,
+        strict_mjai: bool,
+        names: Option<Vec<String>>,
+        kyoku_first: Option<u8>,
+        aka_flag: Option<bool>,
+    ) -> PyResult<()> {
+        let names: Option<[String; 4]> = names
+            .map(|n| {
+                <[String; 4]>::try_from(n).map_err(|n| {
+                    PyValueError::new_err(format!("names needs 4 names, got {}", n.len()))
+                })
+            })
+            .transpose()?;
+        let GameStateVariant::FourPlayer(s) = &mut self.variant else {
+            return Err(PyNotImplementedError::new_err(
+                "mjai output options are 4-player only",
+            ));
+        };
+        s.set_mjai_options(MjaiOptions {
+            strict: strict_mjai,
+            names,
+            kyoku_first,
+            aka_flag,
+        });
+        Ok(())
+    }
+
+    /// Whether the mjai log is strict (see `set_mjai_options`).
+    #[getter]
+    pub fn get_strict_mjai(&self) -> bool {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => s.mjai_options.strict,
+            GameStateVariant::ThreePlayer(_) => false,
+        }
     }
 
     // --- Backward-compatible state getter (4P only) ---
@@ -851,7 +914,7 @@ impl RiichiEnv {
 
         with_variant_mut!(self, |s| {
             if let Some(sd) = seed {
-                s.seed = Some(sd);
+                s.set_seed(Some(sd));
             }
             s.reset();
             s._initialize_round(
@@ -865,6 +928,129 @@ impl RiichiEnv {
         });
 
         let active = with_variant!(self, |s| s.active_players.clone());
+        self.get_obs_py(py, Some(active))
+    }
+
+    /// The outcome of every round of the current game so far, oldest first (4-player only).
+    ///
+    /// Unlike `win_results`, which belongs to the round in progress, the results stay until
+    /// `reset`: the last one can be read after the game is over. Event mode records nothing.
+    pub fn round_results(&self) -> PyResult<Vec<RoundResult>> {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => Ok(s.round_results.clone()),
+            GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
+                "round_results is 4-player only",
+            )),
+        }
+    }
+
+    /// A full-information snapshot of the round in progress: every hand, meld and discard,
+    /// the live wall in draw order, the rinshan tiles, and the dora and ura indicators.
+    ///
+    /// `seat`, if given, is checked and recorded (`snapshot.seat`); the contents are the same
+    /// for every seat and indexed by absolute seat. 4-player only, and not in event mode,
+    /// where the wall is not known.
+    #[pyo3(signature = (seat=None))]
+    pub fn oracle_snapshot(&self, seat: Option<u8>) -> PyResult<OracleSnapshot> {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => {
+                s.oracle_snapshot(seat).map_err(PyValueError::new_err)
+            }
+            GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
+                "oracle_snapshot is 4-player only",
+            )),
+        }
+    }
+
+    /// Start any round from `layout` (a `WallLayout`), keeping the game seed.
+    ///
+    /// Like `reset(wall=layout.to_permutation(), ...)`, but with `kyoku` checked
+    /// against `oya` (`kyoku == oya + 1`). 4-player games only.
+    #[pyo3(signature = (layout, scores, round_wind, oya, honba=0, kyotaku=0, kyoku=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_round<'py>(
+        &mut self,
+        py: Python<'py>,
+        layout: &WallLayout,
+        scores: Vec<i32>,
+        round_wind: u8,
+        oya: u8,
+        honba: u8,
+        kyotaku: u32,
+        kyoku: Option<u8>,
+    ) -> PyResult<Py<PyAny>> {
+        if let Some(k) = kyoku
+            && k != oya.wrapping_add(1)
+        {
+            return Err(PyValueError::new_err(format!(
+                "kyoku {k} does not match oya {oya} (kyoku must be oya + 1)"
+            )));
+        }
+        let scores: [i32; 4] = scores.try_into().map_err(|v: Vec<i32>| {
+            PyValueError::new_err(format!("scores needs 4 values, got {}", v.len()))
+        })?;
+        let GameStateVariant::FourPlayer(s) = &mut self.variant else {
+            return Err(PyNotImplementedError::new_err(
+                "start_round is 4-player only",
+            ));
+        };
+        s.start_round(layout, scores, round_wind, oya, honba, kyotaku)
+            .map_err(PyValueError::new_err)?;
+        let active = s.active_players.clone();
+        self.get_obs_py(py, Some(active))
+    }
+
+    /// The `WallLayout` the current round was dealt from, or `None` in event mode.
+    pub fn get_wall_layout(&self) -> PyResult<Option<WallLayout>> {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => Ok(s.wall.layout.clone()),
+            GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
+                "get_wall_layout is 4-player only",
+            )),
+        }
+    }
+
+    /// The tiles still in the wall, as a `RemainingWall` (not valid in event mode).
+    pub fn get_remaining_wall(&self) -> PyResult<RemainingWall> {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => Ok(s.remaining_wall()),
+            GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
+                "get_remaining_wall is 4-player only",
+            )),
+        }
+    }
+
+    /// Resume a round from its mjai events so far (`start_kyoku` first, nothing masked)
+    /// and a `RemainingWall`. The events are replayed through the engine, so the env
+    /// ends up in a normal playable state at the next decision. Raises `ValueError`
+    /// when the events and the remaining wall do not fit together.
+    pub fn start_from_events<'py>(
+        &mut self,
+        py: Python<'py>,
+        events: Vec<Py<PyAny>>,
+        remaining: &RemainingWall,
+    ) -> PyResult<Py<PyAny>> {
+        let json = py.import("json")?;
+        let mut values = Vec::with_capacity(events.len());
+        for e in events {
+            let text: String = if let Ok(s) = e.extract::<String>(py) {
+                s
+            } else {
+                json.call_method1("dumps", (e,))?.extract()?
+            };
+            values.push(
+                serde_json::from_str::<serde_json::Value>(&text)
+                    .map_err(|e| PyValueError::new_err(format!("JSON Parse Error: {e}")))?,
+            );
+        }
+        let GameStateVariant::FourPlayer(s) = &mut self.variant else {
+            return Err(PyNotImplementedError::new_err(
+                "start_from_events is 4-player only",
+            ));
+        };
+        s.start_from_events(&values, remaining)
+            .map_err(PyValueError::new_err)?;
+        let active = s.active_players.clone();
         self.get_obs_py(py, Some(active))
     }
 
