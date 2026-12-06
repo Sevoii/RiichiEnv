@@ -123,3 +123,22 @@ def test_strict_does_not_touch_the_sanma_default():
     # 3-player games do not have the options yet; asking for them is an explicit error.
     with pytest.raises(NotImplementedError):
         RiichiEnv(game_mode="3p-red-east", strict_mjai=True)
+
+
+def test_strict_env_can_resume_a_round_and_stays_strict():
+    import random
+
+    from .play_helpers import greedy_action
+
+    src = RiichiEnv(game_mode="4p-red-east", seed=5)
+    obs = src.reset()
+    rng = random.Random(5)
+    for _ in range(30):
+        obs = src.step({pid: greedy_action(rng, obs[pid]) for pid in sorted(obs)})
+    log = src.mjai_log
+    prefix = log[max(i for i, e in enumerate(log) if e["type"] == "start_kyoku") :]
+    env = RiichiEnv(game_mode="4p-red-east", seed=5, strict_mjai=True)
+    obs = env.start_from_events(prefix, src.get_remaining_wall())
+    while not env.done():
+        obs = env.step({pid: greedy_action(rng, obs[pid]) for pid in sorted(obs)})
+    assert all(set(e) == STANDARD_KEYS[e["type"]] for e in env.mjai_log if e["type"] != "start_kyoku")
