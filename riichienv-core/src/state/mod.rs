@@ -13,12 +13,14 @@ use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Win
 pub mod event_handler;
 pub mod game_mode;
 pub mod legal_actions;
+pub mod mjai_output;
 pub mod player;
 pub mod resume;
 pub mod wall;
 use event_handler::GameStateEventHandler;
 use game_mode::GameModeConfig;
 use legal_actions::GameStateLegalActions;
+use mjai_output::MjaiOptions;
 use player::PlayerState;
 use wall::{SeedMode, WallState};
 
@@ -67,6 +69,8 @@ pub struct GameState {
     pub mode: GameModeConfig,
     pub game_mode: u8,
     pub skip_mjai_logging: bool,
+    /// How the mjai log is written; the default leaves it unchanged.
+    pub mjai_options: MjaiOptions,
     pub seed: Option<u64>,
     pub rule: GameRule,
     pub last_error: Option<String>,
@@ -138,6 +142,7 @@ impl GameState {
             mode,
             game_mode,
             skip_mjai_logging,
+            mjai_options: MjaiOptions::default(),
             seed,
             rule,
             last_error: None,
@@ -150,9 +155,8 @@ impl GameState {
         };
 
         if !state.skip_mjai_logging {
-            let mut ev = serde_json::Map::new();
-            ev.insert("type".to_string(), Value::String("start_game".to_string()));
-            state._push_mjai_event(Value::Object(ev));
+            let ev = state.mjai_options.start_game_event();
+            state._push_mjai_event(ev);
         }
 
         // Initial setup
@@ -170,9 +174,32 @@ impl GameState {
         self.kyoku_start_event_counts = [0; NP];
 
         if !self.skip_mjai_logging {
-            let mut ev = serde_json::Map::new();
-            ev.insert("type".to_string(), Value::String("start_game".to_string()));
-            self._push_mjai_event(Value::Object(ev));
+            let ev = self.mjai_options.start_game_event();
+            self._push_mjai_event(ev);
+        }
+    }
+
+    /// Change how the mjai log is written. The `start_game` event that is already at the
+    /// head of the log is rewritten, so options set right after construction apply to the
+    /// whole log; events logged after it follow the new options.
+    pub fn set_mjai_options(&mut self, options: MjaiOptions) {
+        self.mjai_options = options;
+        let first_is_start_game = |log: &Vec<String>| {
+            log.first()
+                .and_then(|e| serde_json::from_str::<Value>(e).ok())
+                .is_some_and(|v| v["type"] == "start_game")
+        };
+        if self.skip_mjai_logging || !first_is_start_game(&self.mjai_log) {
+            return;
+        }
+        let mut ev = self.mjai_options.start_game_event();
+        self.mjai_options.restrict(&mut ev);
+        let text = serde_json::to_string(&ev).expect("valid JSON");
+        self.mjai_log[0] = text.clone();
+        for log in self.mjai_log_per_player.iter_mut() {
+            if !log.is_empty() {
+                log[0] = text.clone();
+            }
         }
     }
 
@@ -2182,10 +2209,11 @@ impl GameState {
         ronners
     }
 
-    pub fn _push_mjai_event(&mut self, event: Value) {
+    pub fn _push_mjai_event(&mut self, mut event: Value) {
         if self.skip_mjai_logging {
             return;
         }
+        self.mjai_options.restrict(&mut event);
         let json_str = serde_json::to_string(&event).expect("valid JSON");
         self.mjai_log.push(json_str.clone());
 

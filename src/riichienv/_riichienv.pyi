@@ -866,7 +866,29 @@ class RiichiEnv:
         round_wind: int | None = None,
         rule: GameRule | None = None,
         validate_actions: bool = False,
-    ) -> None: ...
+        strict_mjai: bool = False,
+        names: list[str] | None = None,
+        kyoku_first: int | None = None,
+        aka_flag: bool | None = None,
+    ) -> None:
+        """``strict_mjai``, ``names``, ``kyoku_first`` and ``aka_flag`` set the mjai output options
+        (4-player only), see :meth:`set_mjai_options`."""
+    def set_mjai_options(
+        self,
+        strict_mjai: bool = False,
+        names: list[str] | None = None,
+        kyoku_first: int | None = None,
+        aka_flag: bool | None = None,
+    ) -> None:
+        """Choose how the mjai log is written (4-player only).
+
+        ``names``, ``kyoku_first`` and ``aka_flag`` are the fields of ``start_game``; each is written when set.
+        With ``strict_mjai`` the log has the standard mjai shape: ``ryukyoku.reason``, ``hora.tsumo`` and
+        ``ankan.pai`` are dropped, and ``start_game`` always has its fields (``Player 0``..``Player 3``, ``0``
+        and ``True`` when unset). The ``start_game`` already in the log is rewritten.
+        """
+    @property
+    def strict_mjai(self) -> bool: ...
     @property
     def validate_actions(self) -> bool: ...
     @property
