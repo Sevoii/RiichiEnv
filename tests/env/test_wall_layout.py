@@ -4,7 +4,7 @@
 import random
 
 import pytest
-from .wall_helpers import make_policy, play
+from .wall_helpers import PER_ROUND, make_policy, play
 
 from riichienv import GameRule, RiichiEnv, SeedMode, WallLayout, round_wall
 
@@ -13,7 +13,7 @@ def test_round_wall_is_the_round_layout():
     """The layout of every round of a game is the one round_wall gives for that round."""
     seed = 2024
     for salt in ("x", "y"):
-        env = RiichiEnv(game_mode="4p-red-east", seed=0)
+        env = RiichiEnv(game_mode="4p-red-east", seed=0, rule=PER_ROUND)
         obs = env.reset(seed=seed)
         policy = make_policy(salt)
         while not env.done():
@@ -35,7 +35,7 @@ def test_legacy_seed_mode_layouts_reseed():
 
 
 def test_reset_without_seed_repeats_the_layout():
-    env = RiichiEnv(game_mode="4p-red-east", seed=5)
+    env = RiichiEnv(game_mode="4p-red-east", seed=5, rule=PER_ROUND)
     env.reset()
     first = env.get_wall_layout()
     env.reset()
@@ -64,7 +64,7 @@ def test_layout_matches_the_engine_deal():
     w = list(range(136))
     rng.shuffle(w)
     layout = WallLayout.from_permutation(w)
-    env = RiichiEnv(game_mode=0, seed=1)
+    env = RiichiEnv(game_mode=0, seed=1, rule=PER_ROUND)
     env.reset(wall=w, oya=2)
     assert env.get_wall_layout() == layout
     hands = env.hands
@@ -98,7 +98,7 @@ def test_dora_ura_and_rinshan_positions_in_play():
     """Kan draws come from layout.rinshan in order, and kan doras from dora_ind in order."""
     found = 0
     for seed in range(200):
-        env = RiichiEnv(game_mode=0, seed=0)
+        env = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
         obs = env.reset(seed=seed)
         policy = make_policy(f"k{seed}")
         play(env, obs, policy)

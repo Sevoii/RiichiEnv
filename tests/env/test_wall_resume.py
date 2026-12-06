@@ -4,7 +4,7 @@
 import random
 
 import pytest
-from .wall_helpers import make_policy, play
+from .wall_helpers import PER_ROUND, make_policy, play
 
 from riichienv import RiichiEnv, WallLayout, round_wall
 from riichienv._riichienv import RemainingWall
@@ -24,7 +24,7 @@ def test_start_round_equals_load_wall(scores, round_wind, oya, honba, kyotaku):
     layout = WallLayout.from_permutation(w)
     logs = []
     for use_layout in (False, True):
-        env = RiichiEnv(game_mode=0, seed=1)
+        env = RiichiEnv(game_mode=0, seed=1, rule=PER_ROUND)
         if use_layout:
             obs = env.start_round(layout, scores, round_wind, oya, honba=honba, kyotaku=kyotaku, kyoku=oya + 1)
         else:
@@ -39,7 +39,7 @@ def test_start_round_equals_load_wall(scores, round_wind, oya, honba, kyotaku):
 
 def test_start_round_checks_arguments():
     layout = WallLayout.from_permutation(list(range(136)))
-    env = RiichiEnv(game_mode=0, seed=1)
+    env = RiichiEnv(game_mode=0, seed=1, rule=PER_ROUND)
     with pytest.raises(ValueError):
         env.start_round(layout, [25000] * 4, 0, 1, kyoku=3)
     with pytest.raises(ValueError):
@@ -49,7 +49,7 @@ def test_start_round_checks_arguments():
 
 
 def test_start_round_does_not_change_the_seed():
-    env = RiichiEnv(game_mode="4p-red-east", seed=0)
+    env = RiichiEnv(game_mode="4p-red-east", seed=0, rule=PER_ROUND)
     env.reset(seed=11)
     env.start_round(WallLayout.from_permutation(list(range(136))), [25000] * 4, 1, 1)
     env.reset()
@@ -63,7 +63,7 @@ def collect_cut_points(n_games, per_game, seed0):
     """(prefix events, remaining wall, full log, final scores) at random decisions of random games."""
     cuts = []
     for g in range(n_games):
-        env = RiichiEnv(game_mode=0, seed=0)
+        env = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
         obs = env.reset(seed=seed0 + g)
         policy = make_policy(f"cut{g}")
         snaps = []
@@ -85,7 +85,7 @@ def test_prefix_resume_equals_full_replay_at_random_cut_points():
     kinds = set()
     for g, prefix, rem, full, scores in cuts:
         kinds.update(e["type"] for e in prefix)
-        env = RiichiEnv(game_mode=0, seed=0)
+        env = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
         obs = env.start_from_events(prefix, rem)
         # Same state as the original run: same log so far, same continuation.
         assert env.mjai_log[1 : len(prefix)] == prefix[1:], f"game {g}"
@@ -101,7 +101,7 @@ def test_resume_covers_kans_riichi_and_wins():
     need = {"kan": 3, "reach": 3, "hora": 3}
     have = dict.fromkeys(need, 0)
     for g in range(400):
-        env = RiichiEnv(game_mode=0, seed=0)
+        env = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
         obs = env.reset(seed=500 + g)
         snaps = []
         play(env, obs, make_policy(f"all{g}"), lambda e, o: snaps.append((len(e.mjai_log), e.get_remaining_wall())))
@@ -117,7 +117,7 @@ def test_resume_covers_kans_riichi_and_wins():
         for k in need:
             have[k] += got[k]
         for n, rem in snaps:
-            env2 = RiichiEnv(game_mode=0, seed=0)
+            env2 = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
             obs2 = env2.start_from_events(full[:n], rem)
             assert env2.mjai_log[1:n] == full[1:n]
             play(env2, obs2, make_policy(f"all{g}"))
@@ -131,7 +131,7 @@ def test_resume_prefix_ending_before_the_engine_draw():
     """A prefix may stop right after a discard nobody claims; the engine draws from the wall."""
     checked = 0
     for g in range(30):
-        env = RiichiEnv(game_mode=0, seed=0)
+        env = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
         obs = env.reset(seed=900 + g)
         snaps = []
         play(env, obs, make_policy(f"d{g}"), lambda e, o: snaps.append((len(e.mjai_log), e.get_remaining_wall())))
@@ -150,7 +150,7 @@ def test_resume_prefix_ending_before_the_engine_draw():
             tile = layout.live[len(live_events) - 1]
             assert cvt.tid_to_mjai(tile) == full[n - 1]["pai"]
             rem2 = RemainingWall([tile] + rem.live, rem.rinshan, rem.dora_ind, rem.ura_ind)
-            env2 = RiichiEnv(game_mode=0, seed=0)
+            env2 = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
             env2.start_from_events(full[: n - 1], rem2)
             assert env2.mjai_log[1:n] == full[1:n]
             checked += 1
@@ -159,7 +159,7 @@ def test_resume_prefix_ending_before_the_engine_draw():
 
 
 def one_cut():
-    env = RiichiEnv(game_mode=0, seed=0)
+    env = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
     obs = env.reset(seed=77)
     snaps = []
     play(env, obs, make_policy("v"), lambda e, o: snaps.append((len(e.mjai_log), e.get_remaining_wall())))
@@ -169,7 +169,7 @@ def one_cut():
 
 def test_resume_validates_the_tile_multiset():
     prefix, rem = one_cut()
-    env = RiichiEnv(game_mode=0, seed=0)
+    env = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
     env.start_from_events(prefix, rem)  # fine
 
     # A tile of the remaining wall also drawn in the events: the wall holds a tile twice.
@@ -205,7 +205,7 @@ def test_resume_validates_the_tile_multiset():
 
 def test_resume_rejects_events_that_do_not_match_the_engine():
     prefix, rem = one_cut()
-    env = RiichiEnv(game_mode=0, seed=0)
+    env = RiichiEnv(game_mode=0, seed=0, rule=PER_ROUND)
     # Swap the tile of a discard for one that is not in the hand.
     wrong = [dict(e) for e in prefix]
     d = next(e for e in wrong if e["type"] == "dahai")

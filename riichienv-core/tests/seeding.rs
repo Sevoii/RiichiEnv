@@ -47,7 +47,10 @@ fn deal(s: &GameState) -> (Vec<Vec<u8>>, Vec<u8>) {
 
 #[test]
 fn seeded_rounds_do_not_depend_on_history() {
-    let rule = GameRule::default();
+    let rule = GameRule {
+        seed_mode: SeedMode::PerRound,
+        ..GameRule::default()
+    };
     let mut a = GameState::new(2, false, Some(77), 0, rule);
     let mut b = GameState::new(2, false, Some(77), 0, rule);
     // `a` plays a round out and moves on; `b` jumps straight to the same round.
@@ -91,7 +94,22 @@ fn legacy_seed_mode_keeps_the_old_walls_and_reseeds() {
     s.set_seed(Some(5));
     s._initialize_round(0, 0, 0, 0, None, None);
     assert_eq!(first, deal(&s));
-    let mut per_round = GameState::new(2, false, Some(5), 0, GameRule::default());
+    let mut per_round = GameState::new(
+        2,
+        false,
+        Some(5),
+        0,
+        GameRule {
+            seed_mode: SeedMode::PerRound,
+            ..GameRule::default()
+        },
+    );
     per_round._initialize_round(0, 0, 0, 0, None, None);
     assert_ne!(first, deal(&per_round));
+}
+
+#[test]
+fn legacy_is_the_default_seed_mode() {
+    assert_eq!(GameRule::default().seed_mode, SeedMode::Legacy);
+    assert_eq!(GameRule::default_mjsoul().seed_mode, SeedMode::Legacy);
 }

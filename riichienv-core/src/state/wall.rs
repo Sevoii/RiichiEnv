@@ -1,6 +1,7 @@
 use rand::prelude::*;
 use rand::rngs::StdRng;
 use rand_chacha::ChaCha20Rng;
+use rand_core::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -132,12 +133,13 @@ fn splitmix64(x: u64) -> u64 {
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum SeedMode {
-    /// The wall of a round is a pure function of `(seed, round_wind, kyoku, honba)`,
+    /// Opt-in. The wall of a round is a pure function of `(seed, round_wind, kyoku, honba)`,
     /// see [`round_wall`].
-    #[default]
-    PerRound = 0,
+    PerRound = 1,
     /// The wall of the n-th hand dealt since the seed was set is `splitmix64(seed + n)`.
-    Legacy = 1,
+    /// The upstream behaviour, and the default.
+    #[default]
+    Legacy = 0,
 }
 
 /// Number of tiles in a 4-player wall.
@@ -163,6 +165,19 @@ fn bounded(rng: &mut ChaCha20Rng, n: u64) -> u64 {
 ///
 /// It does not depend on the hands played before or on the players' actions, so two
 /// games that reach the same round and honba see the same wall.
+///
+/// # RNG stream contract
+///
+/// The RNG is `rand_chacha::ChaCha20Rng` (`rand_chacha =0.10.0`, on `rand_core =0.10.0`,
+/// both pinned in `Cargo.toml`), built with `SeedableRng::from_seed(key)` from the 32
+/// digest bytes below. Its output is read only through `Rng::next_u64()`, which takes two
+/// consecutive little-endian 32-bit words of the ChaCha20 keystream (64-bit block
+/// counter, zero nonce, first word in the low half). Each swap index comes from
+/// `bounded(rng, i + 1)`: draw `x = next_u64()`; if `x < zone` with
+/// `zone = (u64::MAX / n) * n`, the result is `x % n`, otherwise `x` is discarded and
+/// the next one is drawn. The golden vectors in the tests pin the whole contract.
+///
+/// # Seed
 ///
 /// The RNG is `ChaCha20Rng` seeded with `SHA-256(b"riichienv-wall-v1" || game_seed
 /// (u64 LE) || round_wind (u32 LE) || kyoku (u32 LE) || honba (u32 LE))`, and the

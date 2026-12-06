@@ -4,7 +4,10 @@
 import hashlib
 import random
 
-from riichienv import ActionType, RiichiEnv
+from riichienv import ActionType, GameRule, RiichiEnv, SeedMode
+
+# Per-round seeding is opt-in; the tests that use it say so.
+PER_ROUND = GameRule(seed_mode=SeedMode.PerRound)
 
 def _by_mjai(actions):
     """Legal actions as (key, action) sorted by what they look like in the log, one per key."""
@@ -53,7 +56,7 @@ def perm_digest(w):
 
 def game_log(seed, salt):
     """The mjai log of a whole game (east round) played from `seed` by the `salt` policy."""
-    env = RiichiEnv(game_mode="4p-red-east", seed=0)
+    env = RiichiEnv(game_mode="4p-red-east", seed=0, rule=PER_ROUND)
     obs = env.reset(seed=seed)
     play(env, obs, make_policy(salt))
     return env.mjai_log

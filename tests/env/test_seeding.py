@@ -9,7 +9,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from .wall_helpers import game_log, make_policy, perm_digest, play
+from .wall_helpers import PER_ROUND, game_log, make_policy, perm_digest, play
 
 from riichienv import GameRule, RiichiEnv, SeedMode, round_wall
 
@@ -41,7 +41,7 @@ def test_round_wall_depends_on_every_input():
 
 
 def test_same_seed_same_log_across_resets():
-    env = RiichiEnv(game_mode="4p-red-east", seed=0)
+    env = RiichiEnv(game_mode="4p-red-east", seed=0, rule=PER_ROUND)
     logs = []
     for _ in range(2):
         obs = env.reset(seed=123)
@@ -56,7 +56,7 @@ def test_same_seed_same_log_across_resets():
 
 
 def test_reset_without_seed_keeps_the_seed():
-    env = RiichiEnv(game_mode="4p-red-east", seed=5)
+    env = RiichiEnv(game_mode="4p-red-east", seed=5, rule=PER_ROUND)
     env.reset()
     first = env.get_observation(0).hand
     env.reset()
@@ -86,7 +86,7 @@ def test_round_wall_is_a_pure_function_of_the_round():
     seed = 2024
     starts = {}
     for salt in ("x", "y"):
-        env = RiichiEnv(game_mode="4p-red-east", seed=0)
+        env = RiichiEnv(game_mode="4p-red-east", seed=0, rule=PER_ROUND)
         obs = env.reset(seed=seed)
         policy = make_policy(salt)
         while not env.done():
@@ -101,11 +101,15 @@ def test_round_wall_is_a_pure_function_of_the_round():
 
 def test_reset_seed_fully_reseeds_the_legacy_shuffle_too():
     rule = GameRule(seed_mode=SeedMode.Legacy)
-    assert GameRule().seed_mode == SeedMode.PerRound
+    assert GameRule().seed_mode == SeedMode.Legacy
+    assert GameRule.default_mjsoul().seed_mode == SeedMode.Legacy
     env = RiichiEnv(game_mode="4p-red-east", seed=0, rule=rule)
     first = env.reset(seed=3)[0].hand
     env.reset(seed=3)  # the hand counter does not carry over
     assert env.get_observation(0).hand == first
     assert env.reset(seed=4)[0].hand != first
+    # With no rule given the default is the same legacy mode.
+    plain = RiichiEnv(game_mode="4p-red-east", seed=0)
+    assert plain.reset(seed=3)[0].hand == first
 
 

@@ -58,7 +58,7 @@ impl GameRule {
             kuikae_forbidden: true,
             dealer_first_discard_is_tedashi: false,
             heavenly_hand_picks_best_win_tile: false,
-            seed_mode: SeedMode::PerRound,
+            seed_mode: SeedMode::Legacy,
         }
     }
 
@@ -76,7 +76,7 @@ impl GameRule {
             kuikae_forbidden: true,
             dealer_first_discard_is_tedashi: true,
             heavenly_hand_picks_best_win_tile: true,
-            seed_mode: SeedMode::PerRound,
+            seed_mode: SeedMode::Legacy,
         }
     }
 }
@@ -85,7 +85,7 @@ impl GameRule {
 #[pymethods]
 impl GameRule {
     #[new]
-    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false, seed_mode=SeedMode::PerRound))]
+    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false, seed_mode=SeedMode::Legacy))]
     #[allow(clippy::too_many_arguments)]
     pub fn py_new(
         allows_ron_on_ankan_for_kokushi_musou: bool,
