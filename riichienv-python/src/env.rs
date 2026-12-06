@@ -118,13 +118,16 @@ impl RiichiEnv {
             0
         };
 
+        let rule = rule.unwrap_or_default();
+        rule.check_players(if gt >= 3 { 3 } else { 4 })
+            .map_err(PyValueError::new_err)?;
         let mut env = RiichiEnv {
             variant: GameStateVariant::new(
                 gt,
                 skip_mjai_logging,
                 seed,
                 round_wind.unwrap_or(0),
-                rule.unwrap_or_default(),
+                rule,
             ),
         };
         with_variant_mut!(env, |s| s.validate_actions = validate_actions);

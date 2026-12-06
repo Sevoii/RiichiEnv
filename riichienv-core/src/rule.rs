@@ -62,6 +62,17 @@ impl Default for GameRule {
 }
 
 impl GameRule {
+    /// Whether the rule can be played with `players` players. `stable_wall` is for
+    /// four-player games only.
+    pub fn check_players(&self, players: u8) -> Result<(), String> {
+        if self.stable_wall && players != 4 {
+            return Err(format!(
+                "GameRule.stable_wall is for four-player games only, not {players}-player"
+            ));
+        }
+        Ok(())
+    }
+
     /// Physical tile representatives of the tile kinds forbidden on the discard after a call.
     pub(crate) fn kuikae_discards(&self, meld: MeldType, called: u8, tiles: &[u8]) -> Vec<u8> {
         if !self.kuikae_forbidden || !matches!(meld, MeldType::Chi | MeldType::Pon) {
