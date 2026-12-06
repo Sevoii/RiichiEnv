@@ -190,7 +190,7 @@ Detailed mechanic flags (like `allows_ron_on_ankan_for_kokushi_musou`) are defin
 In a duplicate evaluation several agents play the same wall (same `seed`, seats rotated). Normally a chi, pon or kan
 skips the draws of the seats it jumps over, so after the first call every later seat draws a different tile and the
 games are no longer comparable. With `GameRule(seed_mode=SeedMode.PerRound, stable_wall=True)` (default `False`;
-four-player games only) each seat draws from its own queue instead:
+four-player games only: `RiichiEnv` raises `ValueError` for a 3-player game mode with this rule) each seat draws from its own queue instead:
 
 * The 70 live tiles are split into four queues in the normal turn order: the tile that would be the `d`-th draw goes to
   seat `(oya + d % 4) % 4`, at position `d // 4` of its queue (18 tiles for the two seats from oya, 17 for the others).
@@ -212,7 +212,7 @@ about 80% of the rounds that reach the end of the wall (`scripts/stable_wall_ove
 `env.oracle_snapshot().seat_queues` and `env.get_remaining_wall().seat_queues` give what each seat will draw next
 (`None` without the rule); `live_wall` / `RemainingWall.live` then list the same tiles interleaved as a game without
 calls would draw them, which is not the draw order after calls. `start_from_events` needs the `seat_queues` of the
-`RemainingWall` under the rule. Observations never contain a queue.
+`RemainingWall` under the rule, and they must interleave (from oya, then the kan tiles) to exactly `RemainingWall.live`, otherwise it raises `ValueError` and leaves the env as it was. Observations never contain a queue.
 
 ### Tile Conversion & Hand Parsing
 

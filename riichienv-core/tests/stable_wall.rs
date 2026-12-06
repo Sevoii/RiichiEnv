@@ -452,3 +452,46 @@ fn resume_rejects_a_mismatch_of_flag_and_queues() {
     q[0].pop();
     assert!(new_game(1, true).start_from_events(&events, &bad).is_err());
 }
+
+#[test]
+fn resume_rejects_queues_that_do_not_interleave_to_live() {
+    let w = round_wall(5, 0, 1, 0);
+    let layout = WallLayout::from_permutation(&w).unwrap();
+    let mut orig = new_game(1, true);
+    orig.start_round(&layout, [25000; 4], 0, 0, 0, 0).unwrap();
+    for _ in 0..12 {
+        scripted_step(&mut orig);
+    }
+    let events = parse(&orig.mjai_log);
+    let good = orig.remaining_wall();
+    let mut ok = new_game(1, true);
+    ok.start_from_events(&events, &good).unwrap();
+
+    // Two entries swapped inside one queue: same multiset, wrong order.
+    let mut bad = good.clone();
+    let q = bad.seat_queues.as_mut().unwrap();
+    q[2].swap(0, 1);
+    assert_ne!(q[2][0], good.seat_queues.as_ref().unwrap()[2][0]);
+    // `live` swapped but not the queues is rejected as well.
+    let mut bad_live = good.clone();
+    bad_live.live.swap(0, 4);
+
+    let mut target = new_game(1, true);
+    let before_log = target.mjai_log.clone();
+    let before_wall = target.wall.stable.clone();
+    let before_count = target.wall.drawable_count;
+    for rem in [&bad, &bad_live] {
+        assert!(target.start_from_events(&events, rem).is_err());
+        assert_eq!(target.mjai_log, before_log);
+        assert_eq!(target.wall.stable, before_wall);
+        assert_eq!(target.wall.drawable_count, before_count);
+    }
+}
+
+#[test]
+fn stable_wall_is_four_player_only() {
+    let r = rule(true);
+    assert!(r.check_players(4).is_ok());
+    assert!(r.check_players(3).is_err());
+    assert!(rule(false).check_players(3).is_ok());
+}

@@ -273,13 +273,16 @@ impl GameState {
                     .len()
                     .checked_sub(k)
                     .ok_or("live has fewer tiles than there were kans")?;
-                let mut a: Vec<u8> = q.iter().flatten().copied().collect();
-                let mut b: Vec<u8> = remaining.live[..reachable].to_vec();
-                a.sort_unstable();
-                b.sort_unstable();
-                if a != b {
+                // The queues, in the order given, must interleave (plus the tiles the
+                // kans took, in order) to exactly the `live` sequence.
+                let mut st = StableWall::new(oya, &[]);
+                for (s, tiles) in q.iter().enumerate() {
+                    st.queues[s] = tiles.iter().copied().collect();
+                }
+                st.unreachable = remaining.live[reachable..].to_vec();
+                if st.canonical_live() != remaining.live {
                     return Err(
-                        "seat_queues must hold the live tiles except the last kans' worth"
+                        "seat_queues must interleave to exactly RemainingWall.live (see StableWall::canonical_live)"
                             .to_string(),
                     );
                 }

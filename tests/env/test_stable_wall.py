@@ -235,3 +235,30 @@ def test_random_games_play_to_the_end_and_keep_the_tile_count():
         env, obs = new_env(rng.randrange(10**6))
         play(env, obs, make_policy(f"r{g}"))
         assert sum(map(len, live_draws(env.mjai_log))) <= 70
+
+
+@pytest.mark.parametrize("mode", ["3p-red-single", "3p-red-east", "3p-red-half", 3, 4, 5])
+def test_stable_wall_is_rejected_for_sanma(mode):
+    with pytest.raises(ValueError, match="four-player"):
+        RiichiEnv(game_mode=mode, rule=STABLE)
+    RiichiEnv(game_mode=mode, rule=PLAIN)  # the plain rule is fine
+    RiichiEnv(game_mode="4p-red-east", rule=STABLE)
+
+
+def test_resume_rejects_queues_in_the_wrong_order_and_keeps_the_env():
+    env, obs = new_env(21)
+    policy = agent_policy(["pass"] * 4)
+    for _ in range(6):
+        obs = env.step(policy(env, obs))
+    prefix = env.mjai_log
+    rem = env.get_remaining_wall()
+    q = [list(x) for x in rem.seat_queues]
+    q[2][0], q[2][1] = q[2][1], q[2][0]
+    bad = RemainingWall(rem.live, rem.rinshan, rem.dora_ind, rem.ura_ind, q)
+    target, _ = new_env(21)
+    log = list(target.mjai_log)
+    queues = target.oracle_snapshot().seat_queues
+    with pytest.raises(ValueError):
+        target.start_from_events(prefix, bad)
+    assert target.mjai_log == log
+    assert target.oracle_snapshot().seat_queues == queues
