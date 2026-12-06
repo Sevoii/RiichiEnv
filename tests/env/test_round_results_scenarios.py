@@ -3,11 +3,11 @@
 
 import pytest
 
-from riichienv import ActionType, DrawReason, GameRule, RiichiEnv
+from riichienv import ActionType, DrawReason, GameRule, RiichiEnv, WallLayout
 from riichienv import convert as cvt
 
 from .result_checks import check_win
-from .wall_scenarios import make_layout, of_type, scripted_policy
+from .wall_scenarios import Deck, make_layout, of_type, scripted_policy
 
 # Hands that never win or call anything; the policies below only ever discard what they draw.
 JUNK = [
@@ -40,7 +40,10 @@ def only_result(env):
 def test_kyushu_kyuuhai():
     hands = ["1m 9m 1p 9p 1s 9s E S W 2m 3m 4m 5m"] + JUNK[1:]
     env, obs = start(make_layout(hands, live_head="N"))
-    declare = lambda env, pid, legals: (of_type(legals, ActionType.KYUSHU_KYUHAI) or [None])[0] if pid == 0 else None
+
+    def declare(env, pid, legals):
+        return (of_type(legals, ActionType.KYUSHU_KYUHAI) or [None])[0] if pid == 0 else None
+
     run(env, obs, scripted_policy(declare))
     r = only_result(env)
     assert r.draw.reason == DrawReason.KyuushuKyuuhai and r.draw.actors == [0]
@@ -201,10 +204,6 @@ def nagashi_round(seats, draw_order):
 
 
 def make_nagashi_layout(hands, terminal_positions):
-    from riichienv import WallLayout
-
-    from .wall_scenarios import Deck
-
     d = Deck()
     hs = [d.take(h) for h in hands]
     taken = {pos: d.take([TERMINALS[n % len(TERMINALS)]])[0] for n, pos in enumerate(terminal_positions)}

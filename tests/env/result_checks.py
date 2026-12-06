@@ -7,6 +7,7 @@ from riichienv import convert as cvt
 YAKU_CHANKAN, YAKU_RINSHAN, YAKU_HAITEI, YAKU_HOUTEI, YAKU_TSUMO = 3, 4, 5, 6, 1
 YAKU_RIICHI, YAKU_DOUBLE_RIICHI, YAKU_IPPATSU = 2, 18, 30
 
+
 def mjai(tiles):
     return [cvt.tid_to_mjai(t) for t in tiles]
 
@@ -43,5 +44,3 @@ def check_win(r, win):
     assert len(win.ura_indicators) in (0, len(win.dora_indicators))
     assert win.win_tile in win.hand if not win.is_tsumo else True
     assert len(win.hand) + 3 * len(win.melds) == 14 or any(len(m.tiles) == 4 for m in win.melds)
-
-

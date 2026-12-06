@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """mjai output options: start_game fields and strict_mjai."""
 
+import random
+
 import pytest
 
 from riichienv import RiichiEnv
 
-from .play_helpers import play_game
+from .play_helpers import greedy_action, play_game
 
 NON_STANDARD = {"ryukyoku": {"reason"}, "hora": {"tsumo"}, "ankan": {"pai"}}
 
@@ -103,10 +105,10 @@ def test_strict_log_is_the_default_log_without_the_extras(seed):
     plain = play_game(seed)
     strict = play_game(seed, strict_mjai=True)
     expected = []
-    for e in plain.mjai_log:
-        e = {k: v for k, v in e.items() if k not in NON_STANDARD.get(e["type"], set())}
+    for event in plain.mjai_log:
+        e = {k: v for k, v in event.items() if k not in NON_STANDARD.get(event["type"], set())}
         if e["type"] == "start_game":
-            e = {**e, "names": ["Player 0", "Player 1", "Player 2", "Player 3"], "kyoku_first": 0, "aka_flag": True}
+            e.update(names=["Player 0", "Player 1", "Player 2", "Player 3"], kyoku_first=0, aka_flag=True)
         expected.append(e)
     assert strict.mjai_log == expected
     assert strict.scores() == plain.scores()
@@ -126,10 +128,6 @@ def test_strict_does_not_touch_the_sanma_default():
 
 
 def test_strict_env_can_resume_a_round_and_stays_strict():
-    import random
-
-    from .play_helpers import greedy_action
-
     src = RiichiEnv(game_mode="4p-red-east", seed=5)
     obs = src.reset()
     rng = random.Random(5)

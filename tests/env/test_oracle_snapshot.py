@@ -10,6 +10,7 @@ from riichienv import convert as cvt
 
 from .play_helpers import greedy_action
 from .wall_scenarios import make_layout, of_type, scripted_policy
+
 KAN_TYPES = ("ankan", "kakan", "daiminkan")
 
 
@@ -58,7 +59,7 @@ def check_consistent(env, snap):
 def future(log, start):
     """What the rest of the round does to the wall: draws, rinshan draws, dora reveals, ura markers."""
     live, rinshan, dora, ura, after_kan = [], [], [], [], False
-    for i, e in enumerate(log[start:], start):
+    for e in log[start:]:
         t = e["type"]
         if t == "tsumo":
             (rinshan if after_kan else live).append(e["pai"])
