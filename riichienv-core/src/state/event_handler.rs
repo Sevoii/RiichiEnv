@@ -22,18 +22,34 @@ pub trait GameStateEventHandler {
 
 impl GameStateEventHandler for GameState {
     fn apply_mjai_event(&mut self, event: MjaiEvent) {
+        let chooser = decision_point::chooser(&event, self.current_player);
         let verdict = if self.validate_actions {
             let discarder = self.last_discard.map(|(seat, _)| seat as usize);
-            decision_point::check(&event, &self.known_hands, &self.decision_points, discarder)
+            decision_point::check(
+                &event,
+                &self.known_hands,
+                &self.decision_points,
+                discarder,
+                chooser,
+            )
         } else {
             Ok(())
         };
-        let chooser = decision_point::chooser(&event);
         let effect = decision_point::effect(&event);
         if effect == Effect::Refresh {
             self.pass_open_decision_points();
         }
+        let indicators_due = decision_point::DeferredRon::indicators_due(
+            &event,
+            &self.rule,
+            || self.kan_counts().iter().sum(),
+            self.wall.dora_indicators.len(),
+        );
+        let dora = matches!(event, MjaiEvent::Dora { .. });
         self.update_from_mjai_event(event);
+        let effect =
+            self.deferred_ron
+                .update(effect, dora, indicators_due, &mut self.active_players);
         match effect {
             Effect::Clear => self.decision_points = Default::default(),
             Effect::Keep => {
@@ -233,6 +249,8 @@ impl GameStateEventHandler for GameState {
                     }
                 }
 
+                self.players[actor].forbidden_discards =
+                    self.rule.kuikae_discards(MeldType::Pon, tile, &form_tiles);
                 self.players[actor].melds.push(Meld {
                     meld_type: MeldType::Pon,
                     tiles: form_tiles,
@@ -244,11 +262,6 @@ impl GameStateEventHandler for GameState {
                 self.phase = Phase::WaitAct;
                 self.active_players = vec![actor as u8];
                 self.needs_tsumo = false;
-                // Kuikae (swap-calling) forbidden
-                self.players[actor].forbidden_discards.clear();
-                if self.rule.kuikae_forbidden {
-                    self.players[actor].forbidden_discards.push(tile);
-                }
             }
             MjaiEvent::Chi {
                 actor,
@@ -268,6 +281,8 @@ impl GameStateEventHandler for GameState {
                     }
                 }
 
+                self.players[actor].forbidden_discards =
+                    self.rule.kuikae_discards(MeldType::Chi, tile, &form_tiles);
                 self.players[actor].melds.push(Meld {
                     meld_type: MeldType::Chi,
                     tiles: form_tiles,
@@ -279,25 +294,6 @@ impl GameStateEventHandler for GameState {
                 self.phase = Phase::WaitAct;
                 self.active_players = vec![actor as u8];
                 self.needs_tsumo = false;
-                // Kuikae forbidden for chi: mirror claim-resolution logic
-                self.players[actor].forbidden_discards.clear();
-                if self.rule.kuikae_forbidden {
-                    self.players[actor].forbidden_discards.push(tile);
-                    let t34 = tile / 4;
-                    let mut consumed_34 = [c1 / 4, c2 / 4];
-                    consumed_34.sort();
-                    if consumed_34[0] == t34 + 1 && consumed_34[1] == t34 + 2 {
-                        if t34 % 9 <= 5 {
-                            self.players[actor].forbidden_discards.push((t34 + 3) * 4);
-                        }
-                    } else if t34 >= 2
-                        && consumed_34[1] == t34 - 1
-                        && consumed_34[0] == t34 - 2
-                        && t34 % 9 >= 3
-                    {
-                        self.players[actor].forbidden_discards.push((t34 - 3) * 4);
-                    }
-                }
             }
             MjaiEvent::Kan {
                 actor,
@@ -383,6 +379,12 @@ impl GameStateEventHandler for GameState {
                 // Kita is 3P only; ignored in 4P event handler
             }
             MjaiEvent::Hora { .. } | MjaiEvent::Ryukyoku { .. } | MjaiEvent::EndKyoku => {
+                event.apply_terminal_scores(
+                    self.players
+                        .each_mut()
+                        .map(|p| (&mut p.score, &mut p.score_delta)),
+                    &mut self.riichi_sticks,
+                );
                 self.is_done = true;
             }
             _ => {}
@@ -412,6 +414,7 @@ impl GameStateEventHandler for GameState {
                 if let Some(idx) = self.players[s].hand.iter().position(|&x| x == t) {
                     self.players[s].hand.remove(idx);
                 }
+                self.players[s].forbidden_discards.clear();
                 self.players[s].hand.sort();
                 self.players[s].discards.push(t);
                 self.players[s].discard_from_hand.push(!is_tsumogiri);
@@ -512,6 +515,9 @@ impl GameStateEventHandler for GameState {
                     .find(|&(_, &f)| f != *seat)
                     .map(|(&t, _)| t);
                 let discarder = from_who.max(0) as u8;
+                self.players[*seat].forbidden_discards = ct
+                    .map(|called| self.rule.kuikae_discards(*meld_type, called, tiles))
+                    .unwrap_or_default();
                 self.players[*seat].melds.push(Meld {
                     meld_type: *meld_type,
                     tiles: tiles.clone(),
@@ -840,9 +846,10 @@ impl GameStateEventHandler for GameState {
                 }
                 self.is_done = true;
             }
-            LogAction::LiuJu { .. } => {
-                // Finalize pending riichi deposit
-                if let Some(rp) = self.riichi_pending_acceptance.take() {
+            LogAction::LiuJu { lj_type, .. } => {
+                if let Some(rp) = self.riichi_pending_acceptance.take()
+                    && *lj_type != crate::replay::TRIPLE_RON_LIUJU
+                {
                     self.players[rp as usize].score -= 1000;
                     self.riichi_sticks += 1;
                 }

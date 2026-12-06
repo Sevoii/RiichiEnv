@@ -12,7 +12,9 @@
 
 use crate::action::{Action, ActionType};
 use crate::parser::{mjai_to_tid, tid_to_mjai};
-use crate::replay::MjaiEvent;
+use crate::replay::mjai_replay::NINE_TERMINALS_DRAW;
+use crate::replay::{MjaiEvent, validate_nine_terminals_seat};
+use crate::rule::GameRule;
 
 /// What an event does to the open decision points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +25,62 @@ pub enum Effect {
     Refresh,
     /// No decision points survive (game or round boundaries).
     Clear,
+}
+
+/// In event mode a declaration and the previous kan's indicator arrive as separate
+/// MJAI events. Dora changes the value of a winning hand, so responders must see
+/// the indicator at the right time. It cannot supply a yaku or make a seat eligible.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DeferredRon {
+    seats: Vec<u8>,
+    indicators_due: usize,
+}
+
+impl DeferredRon {
+    pub(crate) fn is_waiting(&self) -> bool {
+        !self.seats.is_empty()
+    }
+
+    pub(crate) fn indicators_due(
+        event: &MjaiEvent,
+        rule: &GameRule,
+        prior_kans: impl FnOnce() -> usize,
+        visible: usize,
+    ) -> usize {
+        let reveal_first = match event {
+            MjaiEvent::Kakan { .. } => !rule.chankan_precedes_pending_kan_dora,
+            MjaiEvent::Kita { .. } => !rule.kita_ron_precedes_pending_kan_dora,
+            _ => false,
+        };
+        if reveal_first {
+            (1 + prior_kans()).saturating_sub(visible)
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        effect: Effect,
+        dora: bool,
+        indicators_due: usize,
+        active_players: &mut Vec<u8>,
+    ) -> Effect {
+        if effect != Effect::Keep {
+            self.seats.clear();
+            self.indicators_due = indicators_due;
+            if indicators_due > 0 {
+                self.seats = std::mem::take(active_players);
+            }
+        } else if dora && self.indicators_due > 0 {
+            self.indicators_due -= 1;
+            if self.indicators_due == 0 && !self.seats.is_empty() {
+                *active_players = std::mem::take(&mut self.seats);
+                return Effect::Refresh;
+            }
+        }
+        effect
+    }
 }
 
 pub fn effect(event: &MjaiEvent) -> Effect {
@@ -49,7 +107,7 @@ pub fn effect(event: &MjaiEvent) -> Effect {
 }
 
 /// The seat that chose `event`, for the events that answer a decision point.
-pub fn chooser(event: &MjaiEvent) -> Option<usize> {
+pub fn chooser(event: &MjaiEvent, current_player: u8) -> Option<usize> {
     match event {
         MjaiEvent::Dahai { actor, .. }
         | MjaiEvent::Chi { actor, .. }
@@ -60,6 +118,11 @@ pub fn chooser(event: &MjaiEvent) -> Option<usize> {
         | MjaiEvent::Reach { actor }
         | MjaiEvent::Hora { actor, .. }
         | MjaiEvent::Kita { actor } => Some(*actor),
+        MjaiEvent::Ryukyoku { actor, reason, .. }
+            if reason.as_deref() == Some(NINE_TERMINALS_DRAW) =>
+        {
+            actor.or((current_player != u8::MAX).then_some(usize::from(current_player)))
+        }
         _ => None,
     }
 }
@@ -109,6 +172,9 @@ pub fn matches(action: &Action, event: &MjaiEvent) -> bool {
         (ActionType::Ankan, MjaiEvent::Ankan { consumed, .. }) => {
             same_tiles(&action.consume_tiles, consumed)
         }
+        (ActionType::KyushuKyuhai, MjaiEvent::Ryukyoku { reason, .. }) => {
+            reason.as_deref() == Some(NINE_TERMINALS_DRAW)
+        }
         (ActionType::Riichi, MjaiEvent::Reach { .. })
         | (ActionType::Kita, MjaiEvent::Kita { .. }) => true,
         (ActionType::Tsumo, MjaiEvent::Hora { actor, target, .. }) => actor == target,
@@ -126,8 +192,13 @@ pub fn check(
     known_hands: &[bool],
     decision_points: &[Vec<Action>],
     discarder: Option<usize>,
+    chooser: Option<usize>,
 ) -> Result<(), String> {
-    let Some(seat) = chooser(event) else {
+    if matches!(event, MjaiEvent::Ryukyoku { reason: Some(reason), .. } if reason == NINE_TERMINALS_DRAW)
+    {
+        validate_nine_terminals_seat(chooser, known_hands.len())?;
+    }
+    let Some(seat) = chooser else {
         return Ok(());
     };
     if !known_hands.get(seat).copied().unwrap_or(false) {

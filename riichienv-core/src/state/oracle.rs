@@ -12,6 +12,11 @@ use super::GameState;
 /// Tiles are Tile136. The wall sections are in the order they will be used:
 ///
 /// * `live_wall`: the tiles that can still be drawn, next draw first (`drawable_count` of them).
+///   With `GameRule::stable_wall` there is no single draw order: `live_wall` then lists the
+///   same tiles interleaved as a game without calls would draw them, and `seat_queues` is
+///   the real thing.
+/// * `seat_queues`: with the stable wall, what each seat (absolute) will draw next, next
+///   first. `None` otherwise.
 /// * `rinshan`: the rinshan tiles not yet drawn, next first.
 /// * `dora_indicators`: the dora indicators revealed so far; `unrevealed_dora_indicators`
 ///   come after them, in the order a kan reveals them (a kan's own dora is revealed a
@@ -48,6 +53,7 @@ pub struct OracleSnapshot {
     pub dora_indicators: Vec<u8>,
     pub unrevealed_dora_indicators: Vec<u8>,
     pub ura_indicators: Vec<u8>,
+    pub seat_queues: Option<[Vec<u8>; 4]>,
 }
 
 impl GameState {
@@ -90,6 +96,7 @@ impl GameState {
             dora_indicators: self.wall.dora_indicators.clone(),
             unrevealed_dora_indicators: wall.dora_ind,
             ura_indicators: wall.ura_ind.to_vec(),
+            seat_queues: wall.seat_queues,
         })
     }
 }
@@ -172,6 +179,12 @@ impl OracleSnapshot {
     #[getter(unrevealed_dora_indicators)]
     fn py_unrevealed_dora_indicators(&self) -> Vec<u32> {
         tiles(&self.unrevealed_dora_indicators)
+    }
+    #[getter(seat_queues)]
+    fn py_seat_queues(&self) -> Option<Vec<Vec<u32>>> {
+        self.seat_queues
+            .as_ref()
+            .map(|q| q.iter().map(|v| tiles(v)).collect())
     }
     #[getter(ura_indicators)]
     fn py_ura_indicators(&self) -> Vec<u32> {

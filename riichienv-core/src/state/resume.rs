@@ -17,7 +17,7 @@ use crate::parser::{mjai_to_tid, tid_to_mjai};
 use crate::replay::MjaiEvent;
 use crate::state::GameState;
 use crate::state::legal_actions::GameStateLegalActions;
-use crate::state::wall::{LIVE_WALL_SIZE, WALL_SIZE, WallLayout, WallLayoutError};
+use crate::state::wall::{LIVE_WALL_SIZE, StableWall, WALL_SIZE, WallLayout, WallLayoutError};
 
 use std::collections::HashMap;
 
@@ -40,6 +40,11 @@ pub struct RemainingWall {
     pub dora_ind: Vec<u8>,
     /// All five ura indicators; `ura_ind[i]` lies under dora indicator `i`.
     pub ura_ind: [u8; 5],
+    /// With `GameRule::stable_wall`: the tiles each seat will draw next (absolute seat,
+    /// next first), unreachable tiles left out. Then `live` holds the same tiles in the
+    /// canonical interleaved order followed by the unreachable ones (see
+    /// `StableWall::canonical_live`), which is not the draw order. `None` otherwise.
+    pub seat_queues: Option<[Vec<u8>; 4]>,
 }
 
 impl GameState {
@@ -79,8 +84,13 @@ impl GameState {
         let dead = 14 - k;
         let shown = self.wall.dora_indicators.len();
         let at = |i: usize| tiles.get(i).copied().unwrap_or(0);
+        let (live, seat_queues) = match &self.wall.stable {
+            Some(st) => (st.canonical_live(), Some(st.seat_queues())),
+            None => (tiles.iter().skip(dead).rev().copied().collect(), None),
+        };
         RemainingWall {
-            live: tiles.iter().skip(dead).rev().copied().collect(),
+            live,
+            seat_queues,
             rinshan: (0..4 - k).map(at).collect(),
             dora_ind: (shown..5).map(|i| at(4 - k + 2 * i)).collect(),
             ura_ind: std::array::from_fn(|i| at(5 - k + 2 * i)),
@@ -247,6 +257,39 @@ impl GameState {
             }
         }
 
+        // With the stable wall the queues must be the live tiles left, minus the kans' share.
+        let stable = self.rule.stable_wall;
+        match (&remaining.seat_queues, stable) {
+            (None, true) => {
+                return Err("the stable wall needs RemainingWall.seat_queues".to_string());
+            }
+            (Some(_), false) => {
+                return Err("seat_queues is only for a game with GameRule.stable_wall".to_string());
+            }
+            (Some(q), true) => {
+                let k = rinshan_seen.len();
+                let reachable = remaining
+                    .live
+                    .len()
+                    .checked_sub(k)
+                    .ok_or("live has fewer tiles than there were kans")?;
+                // The queues, in the order given, must interleave (plus the tiles the
+                // kans took, in order) to exactly the `live` sequence.
+                let mut st = StableWall::new(oya, &[]);
+                for (s, tiles) in q.iter().enumerate() {
+                    st.queues[s] = tiles.iter().copied().collect();
+                }
+                st.unreachable = remaining.live[reachable..].to_vec();
+                if st.canonical_live() != remaining.live {
+                    return Err(
+                        "seat_queues must interleave to exactly RemainingWall.live (see StableWall::canonical_live)"
+                            .to_string(),
+                    );
+                }
+            }
+            (None, false) => {}
+        }
+
         // The tiles of the remaining wall; everything else is the history.
         let mut taken = [false; WALL_SIZE];
         let rest = remaining
@@ -304,9 +347,25 @@ impl GameState {
         }
         layout.validate().map_err(|e| e.to_string())?;
 
-        // Deal the round and replay the events through the engine.
-        self.start_round(&layout, scores, round_wind, oya, honba, kyotaku)?;
-        self.replay_prefix(events)
+        // Deal the round and replay the events through the engine. With the stable wall
+        // the replay runs on the plain wall, whose draw order is the one the events show,
+        // and the queues are put in afterwards: they only matter for the draws to come.
+        self.rule.stable_wall = false;
+        let res = self
+            .start_round(&layout, scores, round_wind, oya, honba, kyotaku)
+            .and_then(|()| self.replay_prefix(events));
+        self.rule.stable_wall = stable;
+        res?;
+        if let Some(q) = &remaining.seat_queues {
+            let k = rinshan_seen.len();
+            let mut st = StableWall::new(oya, &[]);
+            for (s, tiles) in q.iter().enumerate() {
+                st.queues[s] = tiles.iter().copied().collect();
+            }
+            st.unreachable = remaining.live[remaining.live.len() - k..].to_vec();
+            self.wall.stable = Some(st);
+        }
+        Ok(())
     }
 
     fn replay_prefix(&mut self, events: &[Value]) -> Result<(), String> {
@@ -503,12 +562,24 @@ fn same_event(ours: &Value, given: &Value) -> Result<(), String> {
 #[pyo3::pymethods]
 impl RemainingWall {
     #[new]
+    #[pyo3(signature = (live, rinshan, dora_ind, ura_ind, seat_queues=None))]
     fn py_new(
         live: Vec<u8>,
         rinshan: Vec<u8>,
         dora_ind: Vec<u8>,
         ura_ind: Vec<u8>,
+        seat_queues: Option<Vec<Vec<u8>>>,
     ) -> pyo3::PyResult<Self> {
+        let seat_queues = seat_queues
+            .map(|q| {
+                let n = q.len();
+                <[Vec<u8>; 4]>::try_from(q).map_err(|_| {
+                    pyo3::exceptions::PyValueError::new_err(format!(
+                        "seat_queues needs 4 queues, got {n}"
+                    ))
+                })
+            })
+            .transpose()?;
         let ura_ind = <[u8; 5]>::try_from(ura_ind).map_err(|v| {
             pyo3::exceptions::PyValueError::new_err(format!(
                 "ura_ind needs 5 tiles, got {}",
@@ -520,6 +591,16 @@ impl RemainingWall {
             rinshan,
             dora_ind,
             ura_ind,
+            seat_queues,
+        })
+    }
+
+    #[getter]
+    fn seat_queues(&self) -> Option<Vec<Vec<u32>>> {
+        self.seat_queues.as_ref().map(|q| {
+            q.iter()
+                .map(|v| v.iter().map(|&t| t as u32).collect())
+                .collect()
         })
     }
 

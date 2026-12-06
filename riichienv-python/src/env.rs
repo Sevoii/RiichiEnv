@@ -118,13 +118,16 @@ impl RiichiEnv {
             0
         };
 
+        let rule = rule.unwrap_or_default();
+        rule.check_players(if gt >= 3 { 3 } else { 4 })
+            .map_err(PyValueError::new_err)?;
         let mut env = RiichiEnv {
             variant: GameStateVariant::new(
                 gt,
                 skip_mjai_logging,
                 seed,
                 round_wind.unwrap_or(0),
-                rule.unwrap_or_default(),
+                rule,
             ),
         };
         with_variant_mut!(env, |s| s.validate_actions = validate_actions);
@@ -1092,6 +1095,8 @@ impl RiichiEnv {
     ///
     /// This is the recommended API for online inference: feed events
     /// one at a time and act whenever a non-None observation is returned.
+    /// A `dora` event can offer ron when the preset reveals a previous kan's
+    /// indicator before checking for ron on kakan or kita.
     #[pyo3(signature = (event, player_id))]
     pub fn observe_event<'py>(
         &mut self,
@@ -1109,7 +1114,6 @@ impl RiichiEnv {
             MjaiEvent::StartGame { .. }
                 | MjaiEvent::StartKyoku { .. }
                 | MjaiEvent::ReachAccepted { .. }
-                | MjaiEvent::Dora { .. }
                 | MjaiEvent::Hora { .. }
                 | MjaiEvent::Ryukyoku { .. }
                 | MjaiEvent::EndKyoku
@@ -1118,11 +1122,20 @@ impl RiichiEnv {
         );
 
         let is_start_game = matches!(ev, MjaiEvent::StartGame { .. });
-        with_variant_mut!(self, |s| {
+        let is_dora = matches!(ev, MjaiEvent::Dora { .. });
+        let opens_decision = with_variant_mut!(self, |s| {
+            let was_active = s.active_players.contains(&player_id);
             apply_and_log!(s, ev, json_val, is_start_game);
+            if is_dora {
+                // Only a newly opened ron decision needs an observation on dora.
+                !was_active && s.active_players.contains(&player_id)
+            } else {
+                // Keep the declaration in new_events until its responders see the indicator.
+                s.phase != Phase::WaitResponse || !s.active_players.is_empty()
+            }
         });
 
-        if skip_check {
+        if skip_check || !opens_decision {
             return Ok(None);
         }
 

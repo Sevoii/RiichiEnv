@@ -185,6 +185,35 @@ env = RiichiEnv(game_mode="4p-red-half", rule=rule_custom)
 
 Detailed mechanic flags (like `allows_ron_on_ankan_for_kokushi_musou`) are defined in the `GameRule` struct. See [RULES.md](docs/RULES.md) for a full list of configurable options.
 
+##### Stable draw wall (`stable_wall`, for duplicate play)
+
+In a duplicate evaluation several agents play the same wall (same `seed`, seats rotated). Normally a chi, pon or kan
+skips the draws of the seats it jumps over, so after the first call every later seat draws a different tile and the
+games are no longer comparable. With `GameRule(seed_mode=SeedMode.PerRound, stable_wall=True)` (default `False`;
+four-player games only: `RiichiEnv` raises `ValueError` for a 3-player game mode with this rule) each seat draws from its own queue instead:
+
+* The 70 live tiles are split into four queues in the normal turn order: the tile that would be the `d`-th draw goes to
+  seat `(oya + d % 4) % 4`, at position `d // 4` of its queue (18 tiles for the two seats from oya, 17 for the others).
+  A seat's `k`-th draw is the `k`-th tile of its queue, whatever the other seats call. With no calls the draws are
+  exactly those of the plain engine (ankan and kakan do not skip anybody).
+* The round still ends when the total of live draws reaches 70 minus the kans, so haitei, houtei and the exhaustive
+  draw come at the same time as in the plain engine.
+* **Overflow.** Calls skip draws, so a seat can run out of queue before the wall is empty. It then takes the *last*
+  tile of the queue that has the most tiles left (ties: the first of those after it in turn order). Taking from the
+  back leaves the victim's own next draws unchanged until it runs out too.
+* **Kans.** The 1st to 4th kan make the last tile of the queue of the seat at offset 1, 0, 3, 2 from oya unreachable
+  (the owners of the last plain wall tiles); an empty queue is skipped.
+* Rinshan tiles and dora / ura indicators are unchanged.
+
+Over 1000 random and 1000 greedy (always-call) single rounds about 2% of the live draws differ from what the seat would
+have drawn if nobody called (78% on the plain wall); overflow, which only touches the last draws of a round, happens in
+about 80% of the rounds that reach the end of the wall (`scripts/stable_wall_overflow.py`).
+
+`env.oracle_snapshot().seat_queues` and `env.get_remaining_wall().seat_queues` give what each seat will draw next
+(`None` without the rule); `live_wall` / `RemainingWall.live` then list the same tiles interleaved as a game without
+calls would draw them, which is not the draw order after calls. `start_from_events` needs the `seat_queues` of the
+`RemainingWall` under the rule, and they must interleave (from oya, then the kan tiles) to exactly `RemainingWall.live`, otherwise it raises `ValueError` and leaves the env as it was. Observations never contain a queue.
+
 ### Tile Conversion & Hand Parsing
 
 Standardize between various tile formats (136-tile, MPSZ, MJAI) and easily parse hand strings.
@@ -308,11 +337,15 @@ RiichiEnv provides two methods for applying MJAI events, designed for different 
 | `apply_event` | `apply_event(event)` | `None` | Replay parsing, training data generation |
 | `observe_event` | `observe_event(event, player_id)` | `Observation \| None` | Online inference (bot play) |
 
-**Why two methods?** `apply_event` is minimal — it only updates state, leaving observation timing to the caller. This is ideal for batch replay where all events are pre-determined. `observe_event` combines state update with observation retrieval in a single call, and encapsulates the logic of which events can produce legal actions. This avoids the caller having to manually skip non-action events (`start_game`, `dora`, `hora`, etc.) and separately call `get_observation()`.
+**Why two methods?** `apply_event` is minimal — it only updates state, leaving observation timing to the caller. This is ideal for batch replay where all events are pre-determined. `observe_event` combines state update with observation retrieval in a single call, and encapsulates the logic of which events can produce legal actions. This avoids the caller having to manually skip non-action events (`start_game`, `hora`, etc.) and separately call `get_observation()`.
 
 #### `apply_event(event)` — State update only
 
 Applies an MJAI event dict to advance the game state. Observations must be retrieved separately via `get_observation(player_id)`. This is the right choice when replaying full game logs for training data generation, where all events are already known and observation timing is managed externally (e.g., by `KyokuStepIterator`).
+
+After a `hora` or `ryukyoku` event, `env.scores()` reflects the event's `scores` when supplied. If the event supplies only `deltas` (also accepted as `delta`), each seat's change is added to its current balance. Those balances already include any riichi deposits paid at `reach_accepted`. For multiple ron, each `hora` can supply its own payment or an absolute scoreboard. An event without scoring fields preserves the current balances.
+
+A nine-terminals declaration by seat 3 is recorded as `{"type":"ryukyoku","reason":"kyushu_kyuhai","actor":3}`. In both three- and four-player replays, `Kyoku.steps()` yields the declaring player's observation and action. Older MJAI logs can omit the actor if the preceding draw identifies the player.
 
 ```python
 env = RiichiEnv(game_mode="4p-red-half")
@@ -327,7 +360,7 @@ if obs.legal_actions():
 
 #### `observe_event(event, player_id)` — State update + observation
 
-Applies the event and returns an `Observation` if `player_id` has legal actions available. Returns `None` for events that never require decisions (`start_game`, `start_kyoku`, `dora`, `hora`, `ryukyoku`, etc.) and when the tracked player has no actions.
+Applies the event and returns an `Observation` if `player_id` has legal actions available. When an opponent declares kakan or kita while the previous kan's indicator is pending, the Tenhou preset offers ron on the declaration. The Mahjong Soul preset offers it on the following `dora` event, so the observation includes the revealed indicator. Other `dora` events return `None`.
 
 This is the recommended API for online inference — feed events one at a time and act whenever a non-`None` observation is returned.
 
