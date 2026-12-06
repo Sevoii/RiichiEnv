@@ -3,6 +3,7 @@ use pyo3::{pyclass, pymethods};
 use serde::{Deserialize, Serialize};
 
 pub use crate::state::wall::SeedMode;
+use crate::types::MeldType;
 
 #[cfg_attr(
     feature = "python",
@@ -41,6 +42,17 @@ pub struct GameRule {
     /// See `state::wall::StableWall`. Four-player games only.
     #[serde(default)]
     pub stable_wall: bool,
+    /// Reveal a prior open kan's indicator after a following kakan survives chankan.
+    #[serde(default)]
+    pub chankan_precedes_pending_kan_dora: bool,
+
+    /// Reveal a prior open kan's indicator after a kita survives ron (sanma).
+    #[serde(default)]
+    pub kita_ron_precedes_pending_kan_dora: bool,
+
+    /// An unclaimed kita aborts after four kans by multiple players if the fourth indicator was already visible.
+    #[serde(default)]
+    pub kita_after_fourth_kan_aborts: bool,
 }
 
 impl Default for GameRule {
@@ -50,6 +62,24 @@ impl Default for GameRule {
 }
 
 impl GameRule {
+    /// Physical tile representatives of the tile kinds forbidden on the discard after a call.
+    pub(crate) fn kuikae_discards(&self, meld: MeldType, called: u8, tiles: &[u8]) -> Vec<u8> {
+        if !self.kuikae_forbidden || !matches!(meld, MeldType::Chi | MeldType::Pon) {
+            return Vec::new();
+        }
+        let mut forbidden = vec![called];
+        if meld == MeldType::Chi {
+            let kind = called / 4;
+            let contains = |kind| tiles.iter().any(|t| t / 4 == kind);
+            if kind % 9 <= 5 && contains(kind + 1) && contains(kind + 2) {
+                forbidden.push((kind + 3) * 4);
+            } else if kind % 9 >= 3 && contains(kind - 1) && contains(kind - 2) {
+                forbidden.push((kind - 3) * 4);
+            }
+        }
+        forbidden
+    }
+
     pub fn default_tenhou() -> Self {
         Self {
             allows_ron_on_ankan_for_kokushi_musou: false,
@@ -66,6 +96,9 @@ impl GameRule {
             heavenly_hand_picks_best_win_tile: false,
             seed_mode: SeedMode::Legacy,
             stable_wall: false,
+            chankan_precedes_pending_kan_dora: true,
+            kita_ron_precedes_pending_kan_dora: true,
+            kita_after_fourth_kan_aborts: true,
         }
     }
 
@@ -85,6 +118,9 @@ impl GameRule {
             heavenly_hand_picks_best_win_tile: true,
             seed_mode: SeedMode::Legacy,
             stable_wall: false,
+            chankan_precedes_pending_kan_dora: false,
+            kita_ron_precedes_pending_kan_dora: false,
+            kita_after_fourth_kan_aborts: false,
         }
     }
 }
@@ -93,7 +129,7 @@ impl GameRule {
 #[pymethods]
 impl GameRule {
     #[new]
-    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false, seed_mode=SeedMode::Legacy, stable_wall=false))]
+    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false, seed_mode=SeedMode::Legacy, stable_wall=false, chankan_precedes_pending_kan_dora=false, kita_ron_precedes_pending_kan_dora=false, kita_after_fourth_kan_aborts=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn py_new(
         allows_ron_on_ankan_for_kokushi_musou: bool,
@@ -108,6 +144,9 @@ impl GameRule {
         heavenly_hand_picks_best_win_tile: bool,
         seed_mode: SeedMode,
         stable_wall: bool,
+        chankan_precedes_pending_kan_dora: bool,
+        kita_ron_precedes_pending_kan_dora: bool,
+        kita_after_fourth_kan_aborts: bool,
     ) -> Self {
         Self {
             allows_ron_on_ankan_for_kokushi_musou,
@@ -122,6 +161,9 @@ impl GameRule {
             heavenly_hand_picks_best_win_tile,
             seed_mode,
             stable_wall,
+            chankan_precedes_pending_kan_dora,
+            kita_ron_precedes_pending_kan_dora,
+            kita_after_fourth_kan_aborts,
         }
     }
 
@@ -139,7 +181,7 @@ impl GameRule {
 
     fn __repr__(&self) -> String {
         format!(
-            "GameRule(allows_ron_on_ankan_for_kokushi_musou={}, is_kokushi_musou_13machi_double={}, is_suuankou_tanki_double={}, is_junsei_chuurenpoutou_double={}, is_daisuushii_double={}, yakuman_pao_is_liability_only={}, sanchaho_is_draw={}, kuikae_forbidden={}, dealer_first_discard_is_tedashi={}, heavenly_hand_picks_best_win_tile={}, seed_mode={:?}, stable_wall={})",
+            "GameRule(allows_ron_on_ankan_for_kokushi_musou={}, is_kokushi_musou_13machi_double={}, is_suuankou_tanki_double={}, is_junsei_chuurenpoutou_double={}, is_daisuushii_double={}, yakuman_pao_is_liability_only={}, sanchaho_is_draw={}, kuikae_forbidden={}, dealer_first_discard_is_tedashi={}, heavenly_hand_picks_best_win_tile={}, seed_mode={:?}, stable_wall={}, chankan_precedes_pending_kan_dora={}, kita_ron_precedes_pending_kan_dora={}, kita_after_fourth_kan_aborts={})",
             self.allows_ron_on_ankan_for_kokushi_musou,
             self.is_kokushi_musou_13machi_double,
             self.is_suuankou_tanki_double,
@@ -151,7 +193,10 @@ impl GameRule {
             self.dealer_first_discard_is_tedashi,
             self.heavenly_hand_picks_best_win_tile,
             self.seed_mode,
-            self.stable_wall
+            self.stable_wall,
+            self.chankan_precedes_pending_kan_dora,
+            self.kita_ron_precedes_pending_kan_dora,
+            self.kita_after_fourth_kan_aborts,
         )
     }
 }

@@ -337,11 +337,15 @@ RiichiEnv provides two methods for applying MJAI events, designed for different 
 | `apply_event` | `apply_event(event)` | `None` | Replay parsing, training data generation |
 | `observe_event` | `observe_event(event, player_id)` | `Observation \| None` | Online inference (bot play) |
 
-**Why two methods?** `apply_event` is minimal — it only updates state, leaving observation timing to the caller. This is ideal for batch replay where all events are pre-determined. `observe_event` combines state update with observation retrieval in a single call, and encapsulates the logic of which events can produce legal actions. This avoids the caller having to manually skip non-action events (`start_game`, `dora`, `hora`, etc.) and separately call `get_observation()`.
+**Why two methods?** `apply_event` is minimal — it only updates state, leaving observation timing to the caller. This is ideal for batch replay where all events are pre-determined. `observe_event` combines state update with observation retrieval in a single call, and encapsulates the logic of which events can produce legal actions. This avoids the caller having to manually skip non-action events (`start_game`, `hora`, etc.) and separately call `get_observation()`.
 
 #### `apply_event(event)` — State update only
 
 Applies an MJAI event dict to advance the game state. Observations must be retrieved separately via `get_observation(player_id)`. This is the right choice when replaying full game logs for training data generation, where all events are already known and observation timing is managed externally (e.g., by `KyokuStepIterator`).
+
+After a `hora` or `ryukyoku` event, `env.scores()` reflects the event's `scores` when supplied. If the event supplies only `deltas` (also accepted as `delta`), each seat's change is added to its current balance. Those balances already include any riichi deposits paid at `reach_accepted`. For multiple ron, each `hora` can supply its own payment or an absolute scoreboard. An event without scoring fields preserves the current balances.
+
+A nine-terminals declaration by seat 3 is recorded as `{"type":"ryukyoku","reason":"kyushu_kyuhai","actor":3}`. In both three- and four-player replays, `Kyoku.steps()` yields the declaring player's observation and action. Older MJAI logs can omit the actor if the preceding draw identifies the player.
 
 ```python
 env = RiichiEnv(game_mode="4p-red-half")
@@ -356,7 +360,7 @@ if obs.legal_actions():
 
 #### `observe_event(event, player_id)` — State update + observation
 
-Applies the event and returns an `Observation` if `player_id` has legal actions available. Returns `None` for events that never require decisions (`start_game`, `start_kyoku`, `dora`, `hora`, `ryukyoku`, etc.) and when the tracked player has no actions.
+Applies the event and returns an `Observation` if `player_id` has legal actions available. When an opponent declares kakan or kita while the previous kan's indicator is pending, the Tenhou preset offers ron on the declaration. The Mahjong Soul preset offers it on the following `dora` event, so the observation includes the revealed indicator. Other `dora` events return `None`.
 
 This is the recommended API for online inference — feed events one at a time and act whenever a non-`None` observation is returned.
 

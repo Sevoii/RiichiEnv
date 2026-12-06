@@ -7,6 +7,7 @@ use crate::observation::Observation;
 use crate::parser::tid_to_mjai;
 use crate::replay::Action as LogAction;
 use crate::replay::MjaiEvent;
+use crate::replay::mjai_replay::{FOUR_KAN_DRAW, NINE_TERMINALS_DRAW, canonical_draw_reason};
 use crate::rule::GameRule;
 use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Wind};
 
@@ -89,6 +90,7 @@ pub struct GameState {
     /// Empty when the seat has no decision to make. Without `validate_actions` only the
     /// offers to claim or rob a tile are kept, since passing a ron is furiten.
     pub decision_points: [Vec<Action>; NP],
+    deferred_ron: crate::decision_point::DeferredRon,
 
     /// The outcome of every round of this game so far, oldest first. Cleared by `reset`.
     pub round_results: Vec<RoundResult>,
@@ -165,6 +167,7 @@ impl GameState {
             round_start_scores: [0; NP],
             round_start_sticks: 0,
             round_riichi_paid: [false; NP],
+            deferred_ron: Default::default(),
             riichi_sutehais: [None; NP],
             last_tedashis: [None; NP],
         };
@@ -476,7 +479,7 @@ impl GameState {
                         }
                     }
                     ActionType::KyushuKyuhai => {
-                        self.trigger_ryukyoku_with("kyushu_kyuhai", vec![pid]);
+                        self.trigger_ryukyoku_with(NINE_TERMINALS_DRAW, vec![pid]);
                     }
                     ActionType::Riichi => {
                         // Declare Riichi. `!riichi_stage` guards against a
@@ -570,10 +573,8 @@ impl GameState {
                             self._push_mjai_event(Value::Object(ev));
                         }
 
-                        // Reveal any pending kan doras from previous kans
-                        while self.wall.pending_kan_dora_count > 0 {
-                            self.wall.pending_kan_dora_count -= 1;
-                            self._reveal_kan_dora();
+                        if !self.rule.chankan_precedes_pending_kan_dora {
+                            self.reveal_pending_kan_doras();
                         }
 
                         // Kakan Logic
@@ -1248,32 +1249,8 @@ impl GameState {
                 self.current_player = claimer;
                 self.phase = Phase::WaitAct;
                 self.active_players = vec![claimer];
-                self.players[claimer as usize].forbidden_discards.clear();
-
-                if action.action_type == ActionType::Pon {
-                    self.players[claimer as usize].forbidden_discards.push(tile);
-                } else if action.action_type == ActionType::Chi {
-                    self.players[claimer as usize].forbidden_discards.push(tile);
-                    let t34 = tile / 4;
-                    let mut consumed_34: Vec<u8> =
-                        action.consume_tiles.iter().map(|&x| x / 4).collect();
-                    consumed_34.sort();
-                    if consumed_34[0] == t34 + 1 && consumed_34[1] == t34 + 2 {
-                        if t34 % 9 <= 5 {
-                            self.players[claimer as usize]
-                                .forbidden_discards
-                                .push((t34 + 3) * 4);
-                        }
-                    } else if t34 >= 2
-                        && consumed_34[1] == t34 - 1
-                        && consumed_34[0] == t34 - 2
-                        && t34 % 9 >= 3
-                    {
-                        self.players[claimer as usize]
-                            .forbidden_discards
-                            .push((t34 - 3) * 4);
-                    }
-                }
+                self.players[claimer as usize].forbidden_discards =
+                    self.rule.kuikae_discards(meld_type, tile, &tiles);
 
                 if action.action_type == ActionType::Daiminkan {
                     self._resolve_kan(claimer, action.clone());
@@ -1355,10 +1332,7 @@ impl GameState {
         }
 
         // Reveal pending kan doras before dahai event
-        while self.wall.pending_kan_dora_count > 0 {
-            self.wall.pending_kan_dora_count -= 1;
-            self._reveal_kan_dora();
-        }
+        self.reveal_pending_kan_doras();
 
         if !self.skip_mjai_logging {
             let mut ev = serde_json::Map::new();
@@ -1537,10 +1511,7 @@ impl GameState {
             }
 
             // Reveal any pending doras from previous kans
-            while self.wall.pending_kan_dora_count > 0 {
-                self.wall.pending_kan_dora_count -= 1;
-                self._reveal_kan_dora();
-            }
+            self.reveal_pending_kan_doras();
 
             // Ankan: always reveal dora immediately (before rinshan tsumo)
             // Daiminkan/Kakan: defer dora reveal until discard (dora event before dahai)
@@ -1739,6 +1710,7 @@ impl GameState {
         // A self-played round sees every hand; event mode sets these per round.
         self.known_hands = [true; NP];
         self.decision_points = Default::default();
+        self.deferred_ron = Default::default();
         let np = NP;
         self.oya = oya;
         self.kyoku_idx = oya;
@@ -1890,6 +1862,7 @@ impl GameState {
     /// End the round in a draw. `actors` are the seats behind it (see [`DrawRecord`]);
     /// an illegal action names its offender in `reason`.
     fn trigger_ryukyoku_with(&mut self, reason: &str, actors: Vec<u8>) {
+        let reason = canonical_draw_reason(reason);
         if reason == "sanchaho" {
             // Ron on the declaration discard prevents the riichi deposit,
             // including when three ron claims end in an abortive draw.
@@ -2014,7 +1987,7 @@ impl GameState {
             "kyushu_kyuhai" => (DrawReason::KyuushuKyuuhai, actors),
             "sufuurenta" => (DrawReason::SuufonRenda, Vec::new()),
             "suucha_riichi" => (DrawReason::SuuchaRiichi, Vec::new()),
-            "suukansansen" => (DrawReason::Suukaikan, Vec::new()),
+            FOUR_KAN_DRAW => (DrawReason::Suukaikan, Vec::new()),
             "sanchaho" => (DrawReason::Sanchahou, actors),
             _ => (
                 DrawReason::IllegalAction,
@@ -2044,11 +2017,14 @@ impl GameState {
             let mut ev = serde_json::Map::new();
             ev.insert("type".to_string(), Value::String("ryukyoku".to_string()));
             ev.insert("reason".to_string(), Value::String(final_reason.clone()));
+            if reason == NINE_TERMINALS_DRAW {
+                ev.insert("actor".to_string(), self.current_player.into());
+            }
             // Riichi deposits were already recorded by reach_accepted.
             // An abortive draw itself transfers no points.
             let deltas: Vec<i32> = if matches!(
                 reason,
-                "kyushu_kyuhai" | "sufuurenta" | "suukansansen" | "suucha_riichi" | "sanchaho"
+                NINE_TERMINALS_DRAW | "sufuurenta" | FOUR_KAN_DRAW | "suucha_riichi" | "sanchaho"
             ) {
                 vec![0; NP]
             } else {
@@ -2107,12 +2083,12 @@ impl GameState {
             }
         }
 
-        // 2. Suukansansen (4 Kans)
+        // 2. Four kans by multiple players
         let kan_counts = self.kan_counts();
         if kan_counts.iter().sum::<usize>() >= 4
             && kan_counts.iter().filter(|&&count| count > 0).count() > 1
         {
-            return Some("suukansansen");
+            return Some(FOUR_KAN_DRAW);
         }
 
         // 3. Suucha Riichi (Four Riichis)
@@ -2121,6 +2097,13 @@ impl GameState {
         }
 
         None
+    }
+
+    fn reveal_pending_kan_doras(&mut self) {
+        while self.wall.pending_kan_dora_count > 0 {
+            self.wall.pending_kan_dora_count -= 1;
+            self._reveal_kan_dora();
+        }
     }
 
     pub fn _reveal_kan_dora(&mut self) {

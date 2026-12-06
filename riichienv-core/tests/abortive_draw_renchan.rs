@@ -40,7 +40,11 @@ fn reported_south_4_kyushu_kyuhai_repeats() {
         assert!(!state.is_done);
         assert_eq!((state.round_wind, state.oya, state.honba), (1, 3, 1));
         let generated = events(&state.mjai_log);
-        assert_eq!(generated[..2], reported[2..4]);
+        // The original log omits the declaring seat; newly written MJAI includes it.
+        let mut declaration = reported[2].clone();
+        declaration["actor"] = reported[1]["actor"].clone();
+        assert_eq!(generated[0], declaration);
+        assert_eq!(generated[1], reported[3]);
         assert_eq!(generated[2]["type"], "start_kyoku");
         assert_eq!(generated[2]["bakaze"], "S");
         assert_eq!(generated[2]["kyoku"], 4);
@@ -92,7 +96,7 @@ macro_rules! renchan_tests {
             #[test]
             fn abortive_draws_repeat_in_orasu_and_extension() {
                 for rule in [GameRule::default_tenhou(), GameRule::default_mjsoul()] {
-                    let mut reasons = vec!["kyushu_kyuhai", "suukansansen"];
+                    let mut reasons = vec!["kyushu_kyuhai", "suukansanra"];
                     if $np == 4 {
                         reasons.extend(["sufuurenta", "suucha_riichi"]);
                         if rule.sanchaho_is_draw {
