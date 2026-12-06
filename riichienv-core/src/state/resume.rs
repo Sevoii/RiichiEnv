@@ -594,9 +594,11 @@ impl RemainingWall {
 
     #[getter]
     fn seat_queues(&self) -> Option<Vec<Vec<u32>>> {
-        self.seat_queues
-            .as_ref()
-            .map(|q| q.iter().map(|v| v.iter().map(|&t| t as u32).collect()).collect())
+        self.seat_queues.as_ref().map(|q| {
+            q.iter()
+                .map(|v| v.iter().map(|&t| t as u32).collect())
+                .collect()
+        })
     }
 
     #[getter]
