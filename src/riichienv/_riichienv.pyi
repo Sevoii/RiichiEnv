@@ -32,6 +32,199 @@ class WallLayout:
     def from_permutation(perm: list[int]) -> WallLayout: ...
     def to_permutation(self) -> list[int]: ...
 
+class DrawReason:
+    """Why a round ended without a winner."""
+
+    Exhaustive: DrawReason
+    KyuushuKyuuhai: DrawReason
+    SuufonRenda: DrawReason
+    SuuchaRiichi: DrawReason
+    Suukaikan: DrawReason
+    Sanchahou: DrawReason
+    IllegalAction: DrawReason
+    @property
+    def name(self) -> str:
+        """``exhaustive``, ``kyuushu``, ``suufon_renda``, ``suucha_riichi``, ``suukaikan``, ``sanchahou`` or ``illegal_action``."""
+    @property
+    def is_abortive(self) -> bool: ...
+
+class YakuScore:
+    """One yaku of a win and its han (dora, red fives and ura dora included, as the number of tiles)."""
+
+    id: int
+    name: str
+    han: int
+
+class WinRecord:
+    """One winner of a round."""
+
+    @property
+    def seat(self) -> int: ...
+    @property
+    def from_seat(self) -> int:
+        """The discarder of a ron (or the seat whose kan was robbed); ``seat`` for a tsumo."""
+    @property
+    def is_tsumo(self) -> bool: ...
+    @property
+    def win_tile(self) -> int: ...
+    @property
+    def yaku(self) -> list[YakuScore]: ...
+    @property
+    def han(self) -> int: ...
+    @property
+    def fu(self) -> int: ...
+    @property
+    def is_yakuman(self) -> bool: ...
+    @property
+    def points(self) -> int:
+        """What the losers paid for the win, honba included, riichi sticks not."""
+    @property
+    def honba(self) -> int:
+        """Honba counters this win was paid for (the first winner of a multiple ron gets them all)."""
+    @property
+    def riichi_sticks(self) -> int:
+        """Riichi sticks this winner took."""
+    @property
+    def deltas(self) -> list[int]:
+        """Change of every seat's score from this win alone, sticks included."""
+    @property
+    def hand(self) -> list[int]:
+        """The closed tiles of the winning hand, the winning tile included."""
+    @property
+    def melds(self) -> list[Meld]: ...
+    @property
+    def dora_indicators(self) -> list[int]: ...
+    @property
+    def ura_indicators(self) -> list[int]:
+        """The ura indicators that count for this win; empty unless the winner is in riichi."""
+    @property
+    def riichi(self) -> bool: ...
+    @property
+    def double_riichi(self) -> bool: ...
+    @property
+    def ippatsu(self) -> bool: ...
+    @property
+    def chankan(self) -> bool: ...
+    @property
+    def rinshan(self) -> bool: ...
+    @property
+    def haitei(self) -> bool: ...
+    @property
+    def houtei(self) -> bool: ...
+    @property
+    def pao_payer(self) -> int | None: ...
+
+class DrawRecord:
+    """How a round ended without a winner."""
+
+    @property
+    def reason(self) -> DrawReason: ...
+    @property
+    def actors(self) -> list[int]:
+        """The declarer of kyuushu kyuuhai, the three seats that chose ron in a sanchahou, the player of an illegal action."""
+    @property
+    def tenpai(self) -> list[bool]:
+        """Exhaustive draws only: which seats were tenpai."""
+    @property
+    def revealed_hands(self) -> list[list[int]]:
+        """Exhaustive draws only: the closed tiles of each tenpai seat (empty for the others)."""
+    @property
+    def nagashi_seats(self) -> list[int]: ...
+
+class RoundResult:
+    """The outcome of one round, kept until the next ``reset``."""
+
+    @property
+    def index(self) -> int: ...
+    @property
+    def round_wind(self) -> int: ...
+    @property
+    def kyoku(self) -> int: ...
+    @property
+    def oya(self) -> int: ...
+    @property
+    def honba(self) -> int: ...
+    @property
+    def scores_start(self) -> list[int]: ...
+    @property
+    def scores_end(self) -> list[int]: ...
+    @property
+    def deltas(self) -> list[int]:
+        """``scores_end - scores_start``, the riichi sticks paid in this round included."""
+    @property
+    def riichi_sticks_start(self) -> int: ...
+    @property
+    def riichi_sticks_end(self) -> int: ...
+    @property
+    def riichi(self) -> list[bool]:
+        """The seats whose riichi was accepted in this round."""
+    @property
+    def wins(self) -> list[WinRecord]: ...
+    @property
+    def draw(self) -> DrawRecord | None: ...
+    @property
+    def is_win(self) -> bool: ...
+    @property
+    def dealer_continues(self) -> bool: ...
+    @property
+    def dora_indicators(self) -> list[int]: ...
+    @property
+    def ura_indicators(self) -> list[int]: ...
+    @property
+    def pot_award(self) -> tuple[int, int] | None:
+        """Last round of a game that ended with riichi sticks on the table: the top seat and the points it took."""
+
+class OracleSnapshot:
+    """A full-information view of the round in progress (Tile136 throughout).
+
+    Hands, melds, discards and ``riichi`` are indexed by absolute seat. ``live_wall`` is what can still be
+    drawn, next draw first; ``rinshan`` the rinshan tiles left, next first; ``dora_indicators`` the revealed
+    indicators and ``unrevealed_dora_indicators`` the ones that come next; ``ura_indicators`` all five, the
+    ``i``-th under the ``i``-th dora indicator.
+    """
+
+    @property
+    def seat(self) -> int | None:
+        """The seat the snapshot was asked for; the contents do not depend on it."""
+    @property
+    def round_wind(self) -> int: ...
+    @property
+    def kyoku(self) -> int: ...
+    @property
+    def oya(self) -> int: ...
+    @property
+    def honba(self) -> int: ...
+    @property
+    def riichi_sticks(self) -> int: ...
+    @property
+    def scores(self) -> list[int]: ...
+    @property
+    def current_player(self) -> int: ...
+    @property
+    def phase(self) -> Phase: ...
+    @property
+    def drawn_tile(self) -> int | None: ...
+    @property
+    def last_discard(self) -> tuple[int, int] | None: ...
+    @property
+    def hands(self) -> list[list[int]]: ...
+    @property
+    def melds(self) -> list[list[Meld]]: ...
+    @property
+    def discards(self) -> list[list[int]]: ...
+    @property
+    def riichi(self) -> list[bool]: ...
+    @property
+    def live_wall(self) -> list[int]: ...
+    @property
+    def rinshan(self) -> list[int]: ...
+    @property
+    def dora_indicators(self) -> list[int]: ...
+    @property
+    def unrevealed_dora_indicators(self) -> list[int]: ...
+    @property
+    def ura_indicators(self) -> list[int]: ...
+
 class RemainingWall:
     """The tiles still in the wall in the middle of a round."""
 
@@ -866,7 +1059,29 @@ class RiichiEnv:
         round_wind: int | None = None,
         rule: GameRule | None = None,
         validate_actions: bool = False,
-    ) -> None: ...
+        strict_mjai: bool = False,
+        names: list[str] | None = None,
+        kyoku_first: int | None = None,
+        aka_flag: bool | None = None,
+    ) -> None:
+        """``strict_mjai``, ``names``, ``kyoku_first`` and ``aka_flag`` set the mjai output options
+        (4-player only), see :meth:`set_mjai_options`."""
+    def set_mjai_options(
+        self,
+        strict_mjai: bool = False,
+        names: list[str] | None = None,
+        kyoku_first: int | None = None,
+        aka_flag: bool | None = None,
+    ) -> None:
+        """Choose how the mjai log is written (4-player only).
+
+        ``names``, ``kyoku_first`` and ``aka_flag`` are the fields of ``start_game``; each is written when set.
+        With ``strict_mjai`` the log has the standard mjai shape: ``ryukyoku.reason``, ``hora.tsumo`` and
+        ``ankan.pai`` are dropped, and ``start_game`` always has its fields (``Player 0``..``Player 3``, ``0``
+        and ``True`` when unset). The ``start_game`` already in the log is rewritten.
+        """
+    @property
+    def strict_mjai(self) -> bool: ...
     @property
     def validate_actions(self) -> bool: ...
     @property
@@ -888,6 +1103,10 @@ class RiichiEnv:
         kyoku: int | None = None,
     ) -> dict[int, Observation]:
         """Start any round (4-player) from ``layout``; ``kyoku``, if given, must be ``oya + 1``."""
+    def oracle_snapshot(self, seat: int | None = None) -> OracleSnapshot:
+        """Everything about the round in progress, hidden hands and wall included (4-player, not event mode)."""
+    def round_results(self) -> list[RoundResult]:
+        """The outcome of every round of the current game so far (4-player); cleared by ``reset``."""
     def get_wall_layout(self) -> WallLayout | None:
         """The layout the current round was dealt from; ``None`` in event mode."""
     def get_remaining_wall(self) -> RemainingWall: ...
@@ -948,6 +1167,12 @@ __all__ = [
     "SeedMode",
     "WallLayout",
     "RemainingWall",
+    "DrawReason",
+    "YakuScore",
+    "WinRecord",
+    "DrawRecord",
+    "RoundResult",
+    "OracleSnapshot",
     "round_wall",
     "WinResult",
     "HandEvaluator",

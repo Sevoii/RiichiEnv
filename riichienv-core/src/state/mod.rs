@@ -13,13 +13,18 @@ use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Win
 pub mod event_handler;
 pub mod game_mode;
 pub mod legal_actions;
+pub mod mjai_output;
+pub mod oracle;
 pub mod player;
+pub mod results;
 pub mod resume;
 pub mod wall;
 use event_handler::GameStateEventHandler;
 use game_mode::GameModeConfig;
 use legal_actions::GameStateLegalActions;
+use mjai_output::MjaiOptions;
 use player::PlayerState;
+use results::{DrawReason, DrawRecord, RoundResult, WinInput};
 use wall::{SeedMode, WallState};
 
 const NP: usize = 4;
@@ -67,6 +72,8 @@ pub struct GameState {
     pub mode: GameModeConfig,
     pub game_mode: u8,
     pub skip_mjai_logging: bool,
+    /// How the mjai log is written; the default leaves it unchanged.
+    pub mjai_options: MjaiOptions,
     pub seed: Option<u64>,
     pub rule: GameRule,
     pub last_error: Option<String>,
@@ -82,6 +89,14 @@ pub struct GameState {
     /// Empty when the seat has no decision to make. Without `validate_actions` only the
     /// offers to claim or rob a tile are kept, since passing a ron is furiten.
     pub decision_points: [Vec<Action>; NP],
+
+    /// The outcome of every round of this game so far, oldest first. Cleared by `reset`.
+    pub round_results: Vec<RoundResult>,
+    /// Scores and riichi sticks at the start of the current round.
+    pub round_start_scores: [i32; NP],
+    pub round_start_sticks: u32,
+    /// The seats whose riichi stick was accepted in the current round.
+    pub round_riichi_paid: [bool; NP],
 
     pub riichi_sutehais: [Option<u8>; NP], // Tile discarded when declaring riichi
     pub last_tedashis: [Option<u8>; NP],   // Last hand discard (not tsumogiri)
@@ -138,6 +153,7 @@ impl GameState {
             mode,
             game_mode,
             skip_mjai_logging,
+            mjai_options: MjaiOptions::default(),
             seed,
             rule,
             last_error: None,
@@ -145,14 +161,17 @@ impl GameState {
             validate_actions: false,
             known_hands: [true; NP],
             decision_points: Default::default(),
+            round_results: Vec::new(),
+            round_start_scores: [0; NP],
+            round_start_sticks: 0,
+            round_riichi_paid: [false; NP],
             riichi_sutehais: [None; NP],
             last_tedashis: [None; NP],
         };
 
         if !state.skip_mjai_logging {
-            let mut ev = serde_json::Map::new();
-            ev.insert("type".to_string(), Value::String("start_game".to_string()));
-            state._push_mjai_event(Value::Object(ev));
+            let ev = state.mjai_options.start_game_event();
+            state._push_mjai_event(ev);
         }
 
         // Initial setup
@@ -164,15 +183,39 @@ impl GameState {
     /// Call `_initialize_round()` afterwards to set up the first round.
     pub fn reset(&mut self) {
         self.last_error = None;
+        self.round_results.clear();
         self.mjai_log = Vec::new();
         self.mjai_log_per_player = Default::default();
         self.player_event_counts = [0; NP];
         self.kyoku_start_event_counts = [0; NP];
 
         if !self.skip_mjai_logging {
-            let mut ev = serde_json::Map::new();
-            ev.insert("type".to_string(), Value::String("start_game".to_string()));
-            self._push_mjai_event(Value::Object(ev));
+            let ev = self.mjai_options.start_game_event();
+            self._push_mjai_event(ev);
+        }
+    }
+
+    /// Change how the mjai log is written. The `start_game` event that is already at the
+    /// head of the log is rewritten, so options set right after construction apply to the
+    /// whole log; events logged after it follow the new options.
+    pub fn set_mjai_options(&mut self, options: MjaiOptions) {
+        self.mjai_options = options;
+        let first_is_start_game = |log: &Vec<String>| {
+            log.first()
+                .and_then(|e| serde_json::from_str::<Value>(e).ok())
+                .is_some_and(|v| v["type"] == "start_game")
+        };
+        if self.skip_mjai_logging || !first_is_start_game(&self.mjai_log) {
+            return;
+        }
+        let mut ev = self.mjai_options.start_game_event();
+        self.mjai_options.restrict(&mut ev);
+        let text = serde_json::to_string(&ev).expect("valid JSON");
+        self.mjai_log[0] = text.clone();
+        for log in self.mjai_log_per_player.iter_mut() {
+            if !log.is_empty() {
+                log[0] = text.clone();
+            }
         }
     }
 
@@ -433,7 +476,7 @@ impl GameState {
                         }
                     }
                     ActionType::KyushuKyuhai => {
-                        self._trigger_ryukyoku("kyushu_kyuhai");
+                        self.trigger_ryukyoku_with("kyushu_kyuhai", vec![pid]);
                     }
                     ActionType::Riichi => {
                         // Declare Riichi. `!riichi_stage` guards against a
@@ -740,7 +783,8 @@ impl GameState {
                                 }
                             }
 
-                            total_win += (self.riichi_sticks * 1000) as i32;
+                            let sticks_taken = self.riichi_sticks;
+                            total_win += (sticks_taken * 1000) as i32;
                             self.riichi_sticks = 0;
 
                             deltas[pid as usize] += total_win;
@@ -758,7 +802,26 @@ impl GameState {
                                     break;
                                 }
                             }
+                            let record = self.make_win_record(WinInput {
+                                seat: pid,
+                                from_seat: pid,
+                                is_tsumo: true,
+                                win_tile,
+                                res: &val,
+                                honba: self.honba as u32,
+                                riichi_sticks: sticks_taken,
+                                deltas: &deltas,
+                                ura_indicators: &ura_indicators,
+                                riichi: cond.riichi,
+                                double_riichi: cond.double_riichi,
+                                ippatsu: cond.ippatsu,
+                                chankan: false,
+                                rinshan: cond.rinshan,
+                                haitei: cond.haitei,
+                                houtei: false,
+                            });
                             self.win_results.insert(pid, val);
+                            self.record_round_result(vec![record], None, pid == self.oya);
 
                             if !self.skip_mjai_logging {
                                 let mut ev = serde_json::Map::new();
@@ -847,7 +910,7 @@ impl GameState {
             if !ron_claims.is_empty() {
                 // Sanchaho: all non-discarders ron → abortive draw
                 if ron_claims.len() >= NP - 1 && self.rule.sanchaho_is_draw {
-                    self._trigger_ryukyoku("sanchaho");
+                    self.trigger_ryukyoku_with("sanchaho", ron_claims);
                     return;
                 }
 
@@ -858,6 +921,7 @@ impl GameState {
                 let winners = ron_claims;
 
                 let mut total_deltas = [0i32; NP];
+                let mut records = Vec::new();
                 let mut oya_won = false;
                 let mut deposit_taken = false;
                 let mut honba_taken = false;
@@ -903,8 +967,8 @@ impl GameState {
                     let mut res = calc.calc(
                         win_tile,
                         self.wall.dora_indicators.clone(),
-                        ura_indicators,
-                        Some(cond),
+                        ura_indicators.clone(),
+                        Some(cond.clone()),
                     );
 
                     // Cap double yakuman patterns when not enabled per rule flags
@@ -991,7 +1055,9 @@ impl GameState {
                         total_deltas[pao_payer as usize] -= pao_amt;
                         total_deltas[target_pid as usize] -= score - pao_amt;
 
+                        let mut sticks_taken = 0;
                         if !deposit_taken {
+                            sticks_taken = self.riichi_sticks;
                             let stick_pts = (self.riichi_sticks * 1000) as i32;
                             total_deltas[w_pid as usize] += stick_pts;
                             this_deltas[w_pid as usize] += stick_pts;
@@ -1006,6 +1072,25 @@ impl GameState {
                                 break;
                             }
                         }
+                        // Scores are not updated yet: the record reads the hand, not the scores.
+                        records.push(self.make_win_record(WinInput {
+                            seat: w_pid,
+                            from_seat: target_pid,
+                            is_tsumo: false,
+                            win_tile,
+                            res: &val,
+                            honba: ron_honba,
+                            riichi_sticks: sticks_taken,
+                            deltas: &this_deltas,
+                            ura_indicators: &ura_indicators,
+                            riichi: cond.riichi,
+                            double_riichi: cond.double_riichi,
+                            ippatsu: cond.ippatsu,
+                            chankan: cond.chankan,
+                            rinshan: false,
+                            haitei: false,
+                            houtei: cond.houtei,
+                        }));
                         self.win_results.insert(w_pid, val);
 
                         if w_pid == self.oya {
@@ -1040,6 +1125,7 @@ impl GameState {
                     p.score += total_deltas[i];
                     p.score_delta = total_deltas[i];
                 }
+                self.record_round_result(records, None, oya_won);
 
                 self._initialize_next_round(oya_won, false);
             } else if let Some((claimer, action)) = call_claim {
@@ -1483,6 +1569,7 @@ impl GameState {
             self.riichi_sticks += 1;
             self.players[p as usize].riichi_declared = true;
             self.players[p as usize].ippatsu_cycle = true;
+            self.round_riichi_paid[p as usize] = true;
             if !self.skip_mjai_logging {
                 let mut ev = serde_json::Map::new();
                 ev.insert(
@@ -1699,6 +1786,10 @@ impl GameState {
             self.wall.shuffle();
         }
 
+        self.round_start_scores = std::array::from_fn(|i| self.players[i].score);
+        self.round_start_sticks = kyotaku;
+        self.round_riichi_paid = [false; NP];
+
         // Deal logic
         for _ in 0..3 {
             for idx in 0..np {
@@ -1791,6 +1882,12 @@ impl GameState {
     }
 
     pub fn _trigger_ryukyoku(&mut self, reason: &str) {
+        self.trigger_ryukyoku_with(reason, Vec::new());
+    }
+
+    /// End the round in a draw. `actors` are the seats behind it (see [`DrawRecord`]);
+    /// an illegal action names its offender in `reason`.
+    fn trigger_ryukyoku_with(&mut self, reason: &str, actors: Vec<u8>) {
         if reason == "sanchaho" {
             // Ron on the declaration discard prevents the riichi deposit,
             // including when three ron claims end in an abortive draw.
@@ -1909,6 +2006,37 @@ impl GameState {
         } else {
             true
         };
+
+        let (draw_reason, actors) = match reason {
+            "exhaustive_draw" => (DrawReason::Exhaustive, Vec::new()),
+            "kyushu_kyuhai" => (DrawReason::KyuushuKyuuhai, actors),
+            "sufuurenta" => (DrawReason::SuufonRenda, Vec::new()),
+            "suucha_riichi" => (DrawReason::SuuchaRiichi, Vec::new()),
+            "suukansansen" => (DrawReason::Suukaikan, Vec::new()),
+            "sanchaho" => (DrawReason::Sanchahou, actors),
+            _ => (
+                DrawReason::IllegalAction,
+                reason
+                    .strip_prefix("Error: Illegal Action by Player ")
+                    .and_then(|p| p.parse::<u8>().ok())
+                    .into_iter()
+                    .collect(),
+            ),
+        };
+        let draw = DrawRecord {
+            reason: draw_reason,
+            actors,
+            tenpai: std::array::from_fn(|i| tenpai[i]),
+            revealed_hands: std::array::from_fn(|i| {
+                if tenpai[i] {
+                    self.players[i].hand.clone()
+                } else {
+                    Vec::new()
+                }
+            }),
+            nagashi_seats: nagashi_winners.clone(),
+        };
+        self.record_round_result(Vec::new(), Some(draw), is_renchan);
 
         if !self.skip_mjai_logging {
             let mut ev = serde_json::Map::new();
@@ -2058,6 +2186,9 @@ impl GameState {
             self.players[top].score += deposit;
             self.players[top].score_delta += deposit;
             self.riichi_sticks = 0;
+            if let Some(last) = self.round_results.last_mut() {
+                last.pot_award = Some((top as u8, deposit));
+            }
         }
         self.is_done = true;
         if !self.skip_mjai_logging {
@@ -2182,10 +2313,11 @@ impl GameState {
         ronners
     }
 
-    pub fn _push_mjai_event(&mut self, event: Value) {
+    pub fn _push_mjai_event(&mut self, mut event: Value) {
         if self.skip_mjai_logging {
             return;
         }
+        self.mjai_options.restrict(&mut event);
         let json_str = serde_json::to_string(&event).expect("valid JSON");
         self.mjai_log.push(json_str.clone());
 
