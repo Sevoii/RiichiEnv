@@ -283,7 +283,7 @@ pub fn check_riichi_candidates(tiles_136: Vec<u8>) -> Vec<u32> {
     candidates
 }
 
-fn get_next_tile(tile: u8) -> u8 {
+pub(crate) fn get_next_tile(tile: u8) -> u8 {
     if tile < 9 {
         if tile == 8 { 0 } else { tile + 1 }
     } else if tile < 18 {

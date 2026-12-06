@@ -29,6 +29,7 @@ use riichienv_core::rule::GameRule;
 use riichienv_core::state::GameState;
 use riichienv_core::state::legal_actions::GameStateLegalActions;
 use riichienv_core::state::mjai_output::MjaiOptions;
+use riichienv_core::state::results::RoundResult;
 use riichienv_core::state::resume::RemainingWall;
 use riichienv_core::state::wall::WallLayout;
 use riichienv_core::state_3p::legal_actions::GameState3PLegalActions;
@@ -924,6 +925,19 @@ impl RiichiEnv {
 
         let active = with_variant!(self, |s| s.active_players.clone());
         self.get_obs_py(py, Some(active))
+    }
+
+    /// The outcome of every round of the current game so far, oldest first (4-player only).
+    ///
+    /// Unlike `win_results`, which belongs to the round in progress, the results stay until
+    /// `reset`: the last one can be read after the game is over. Event mode records nothing.
+    pub fn round_results(&self) -> PyResult<Vec<RoundResult>> {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => Ok(s.round_results.clone()),
+            GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
+                "round_results is 4-player only",
+            )),
+        }
     }
 
     /// Start any round from `layout` (a `WallLayout`), keeping the game seed.
