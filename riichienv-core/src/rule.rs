@@ -35,6 +35,12 @@ pub struct GameRule {
     /// How a seeded game derives each round's wall. Does not affect unseeded games.
     #[serde(default)]
     pub seed_mode: SeedMode,
+
+    /// Stable draw wall for duplicate play (off by default): each seat draws from its own
+    /// queue of live tiles, so another seat's calls do not change what a seat draws.
+    /// See `state::wall::StableWall`. Four-player games only.
+    #[serde(default)]
+    pub stable_wall: bool,
 }
 
 impl Default for GameRule {
@@ -59,6 +65,7 @@ impl GameRule {
             dealer_first_discard_is_tedashi: false,
             heavenly_hand_picks_best_win_tile: false,
             seed_mode: SeedMode::Legacy,
+            stable_wall: false,
         }
     }
 
@@ -77,6 +84,7 @@ impl GameRule {
             dealer_first_discard_is_tedashi: true,
             heavenly_hand_picks_best_win_tile: true,
             seed_mode: SeedMode::Legacy,
+            stable_wall: false,
         }
     }
 }
@@ -85,7 +93,7 @@ impl GameRule {
 #[pymethods]
 impl GameRule {
     #[new]
-    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false, seed_mode=SeedMode::Legacy))]
+    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false, seed_mode=SeedMode::Legacy, stable_wall=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn py_new(
         allows_ron_on_ankan_for_kokushi_musou: bool,
@@ -99,6 +107,7 @@ impl GameRule {
         dealer_first_discard_is_tedashi: bool,
         heavenly_hand_picks_best_win_tile: bool,
         seed_mode: SeedMode,
+        stable_wall: bool,
     ) -> Self {
         Self {
             allows_ron_on_ankan_for_kokushi_musou,
@@ -112,6 +121,7 @@ impl GameRule {
             dealer_first_discard_is_tedashi,
             heavenly_hand_picks_best_win_tile,
             seed_mode,
+            stable_wall,
         }
     }
 
@@ -129,7 +139,7 @@ impl GameRule {
 
     fn __repr__(&self) -> String {
         format!(
-            "GameRule(allows_ron_on_ankan_for_kokushi_musou={}, is_kokushi_musou_13machi_double={}, is_suuankou_tanki_double={}, is_junsei_chuurenpoutou_double={}, is_daisuushii_double={}, yakuman_pao_is_liability_only={}, sanchaho_is_draw={}, kuikae_forbidden={}, dealer_first_discard_is_tedashi={}, heavenly_hand_picks_best_win_tile={}, seed_mode={:?})",
+            "GameRule(allows_ron_on_ankan_for_kokushi_musou={}, is_kokushi_musou_13machi_double={}, is_suuankou_tanki_double={}, is_junsei_chuurenpoutou_double={}, is_daisuushii_double={}, yakuman_pao_is_liability_only={}, sanchaho_is_draw={}, kuikae_forbidden={}, dealer_first_discard_is_tedashi={}, heavenly_hand_picks_best_win_tile={}, seed_mode={:?}, stable_wall={})",
             self.allows_ron_on_ankan_for_kokushi_musou,
             self.is_kokushi_musou_13machi_double,
             self.is_suuankou_tanki_double,
@@ -140,7 +150,8 @@ impl GameRule {
             self.kuikae_forbidden,
             self.dealer_first_discard_is_tedashi,
             self.heavenly_hand_picks_best_win_tile,
-            self.seed_mode
+            self.seed_mode,
+            self.stable_wall
         )
     }
 }

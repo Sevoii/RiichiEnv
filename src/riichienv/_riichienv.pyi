@@ -224,11 +224,29 @@ class OracleSnapshot:
     def unrevealed_dora_indicators(self) -> list[int]: ...
     @property
     def ura_indicators(self) -> list[int]: ...
+    @property
+    def seat_queues(self) -> list[list[int]] | None:
+        """With ``GameRule.stable_wall``: what each seat will draw next (index = absolute seat, next draw
+        first), tiles not reachable any more left out. ``live_wall`` is then the same tiles in a canonical
+        interleaved order, not in draw order. ``None`` without the rule."""
 
 class RemainingWall:
-    """The tiles still in the wall in the middle of a round."""
+    """The tiles still in the wall in the middle of a round.
 
-    def __init__(self, live: list[int], rinshan: list[int], dora_ind: list[int], ura_ind: list[int]) -> None: ...
+    With ``GameRule.stable_wall`` ``seat_queues`` holds the per-seat draw queues; ``live`` is then their
+    canonical interleaving followed by the tiles that kans made unreachable.
+    """
+
+    def __init__(
+        self,
+        live: list[int],
+        rinshan: list[int],
+        dora_ind: list[int],
+        ura_ind: list[int],
+        seat_queues: list[list[int]] | None = None,
+    ) -> None: ...
+    @property
+    def seat_queues(self) -> list[list[int]] | None: ...
     @property
     def live(self) -> list[int]: ...
     @property
@@ -253,6 +271,7 @@ class GameRule:
     dealer_first_discard_is_tedashi: bool
     heavenly_hand_picks_best_win_tile: bool
     seed_mode: SeedMode
+    stable_wall: bool
     def __init__(
         self,
         allows_ron_on_ankan_for_kokushi_musou: bool = False,
@@ -266,6 +285,7 @@ class GameRule:
         dealer_first_discard_is_tedashi: bool = False,
         heavenly_hand_picks_best_win_tile: bool = False,
         seed_mode: SeedMode = ...,
+        stable_wall: bool = ...,
     ) -> None: ...
     @staticmethod
     def default_tenhou() -> GameRule: ...

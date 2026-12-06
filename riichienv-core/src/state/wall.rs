@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use rand::prelude::*;
 use rand::rngs::StdRng;
 use rand_chacha::ChaCha20Rng;
@@ -22,6 +24,9 @@ pub struct WallState {
     /// The 136-tile permutation this round was dealt from, as a [`WallLayout`].
     /// `None` when the wall was not loaded as a full permutation (event mode).
     pub layout: Option<WallLayout>,
+    /// Per-seat draw queues when the round is played with `GameRule::stable_wall`.
+    /// While it is `Some`, live draws come from here and `tiles` only mirrors the tiles.
+    pub stable: Option<StableWall>,
 }
 
 impl WallState {
@@ -37,6 +42,7 @@ impl WallState {
             seed,
             hand_index: 0,
             layout: None,
+            stable: None,
         }
     }
 
@@ -78,6 +84,7 @@ impl WallState {
         self.rinshan_draw_count = 0;
         self.pending_kan_dora_count = 0;
         self.drawable_count = 0;
+        self.stable = None;
     }
 
     /// Load the deterministic wall of a round (see [`round_wall`]). `salt` is the game
@@ -104,14 +111,162 @@ impl WallState {
         self.rinshan_draw_count = 0;
         self.pending_kan_dora_count = 0;
         self.drawable_count = 0;
+        self.stable = None;
     }
 }
 
 impl WallState {
+    /// Switch to the stable wall for a freshly dealt round: split the live tiles still in
+    /// `tiles` into the four seat queues. Call once, after dealing, before the first draw.
+    pub fn init_stable(&mut self, oya: u8) {
+        let live: Vec<u8> = self.tiles.iter().skip(14).rev().copied().collect();
+        self.stable = Some(StableWall::new(oya, &live));
+    }
+
+    /// Draw the next live tile for `seat` and count it off `drawable_count`. The caller
+    /// has checked that `drawable_count > 0`. With the stable wall, the tile comes from the
+    /// seat's queue (see [`StableWall`]); otherwise from the end of `tiles`.
+    pub fn draw_live(&mut self, seat: u8) -> Option<u8> {
+        let t = match self.stable.as_mut() {
+            Some(st) => {
+                let t = st.draw(seat)?;
+                if let Some(pos) = self.tiles.iter().position(|&x| x == t) {
+                    self.tiles.remove(pos);
+                }
+                t
+            }
+            None => self.tiles.pop()?,
+        };
+        self.drawable_count -= 1;
+        Some(t)
+    }
+
+    /// A kan makes one more live tile unreachable (with the stable wall; otherwise the
+    /// tail of the single sequence is implied by `drawable_count`).
+    pub fn stable_kan(&mut self) {
+        if let Some(st) = self.stable.as_mut() {
+            st.kan();
+        }
+    }
+
     /// Remember the freshly loaded wall as a layout, if it is a full permutation.
     fn record_layout(&mut self) {
         let perm: Vec<u8> = self.tiles.iter().rev().copied().collect();
         self.layout = WallLayout::from_permutation(&perm).ok();
+    }
+}
+
+/// The live wall of a round split into four per-seat draw queues ("stable wall").
+///
+/// In a duplicate evaluation the same wall is played by different agents. In the plain
+/// engine a chi, pon or kan skips the draws of the seats it jumps over, so every later
+/// seat draws a different tile and the games stop being comparable. With the stable wall
+/// each seat has its own queue and its k-th draw is its k-th queue tile, whatever the
+/// others do.
+///
+/// # Rules
+///
+/// * **Queues.** Number the 70 live tiles `d = 0..70` in plain draw order. Tile `d` goes
+///   to the seat `(oya + d % 4) % 4`, at position `d / 4` of its queue. A game where
+///   nobody calls draws exactly the tiles of the plain engine. The two seats from oya
+///   hold 18 tiles, the other two 17.
+/// * **Draw.** A seat takes the front of its queue. The round still ends when the total
+///   number of live draws reaches the drawable count (70 minus the kans), so haitei,
+///   houtei and the exhaustive draw come at the same time as in the plain engine.
+/// * **Overflow.** A seat whose queue is empty while the wall is not takes the *last*
+///   tile of the queue of the seat that has the most tiles left (ties: the first of the
+///   seats after it in turn order). Taking from the back keeps the victim's own next
+///   draws unchanged until it too runs out. Overflow only happens near the end of the
+///   wall: a seat gets to it only if the others skipped draws by calling.
+/// * **Kan.** Each kan moves one more live tile out of reach, from the back of the queue
+///   of the seat at offset `1, 0, 3, 2` from oya for the 1st to 4th kan (the owners of
+///   the last plain wall tiles `d = 69, 68, 67, 66`); if that queue is empty, the next
+///   one in that order. Without calls it is exactly the plain engine's tile.
+/// * Rinshan, dora and ura indicators are the same as in the plain engine.
+///
+/// The state is just the queues and the unreachable tiles, so a round can be resumed from
+/// them (see `RemainingWall::seat_queues`). Observations never show a queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StableWall {
+    pub oya: u8,
+    /// Tiles each seat will draw next, next first.
+    pub queues: [VecDeque<u8>; 4],
+    /// Tiles that kans have made unreachable, in the order they went.
+    pub unreachable: Vec<u8>,
+}
+
+/// Seats, as offsets from oya, whose queue tail the 1st, 2nd, ... kan takes.
+const KAN_TAKES_FROM: [usize; 4] = [1, 0, 3, 2];
+
+impl StableWall {
+    /// `live` is the live wall in plain draw order.
+    pub fn new(oya: u8, live: &[u8]) -> Self {
+        let mut queues: [VecDeque<u8>; 4] = Default::default();
+        for (d, &t) in live.iter().enumerate() {
+            queues[(oya as usize + d % 4) % 4].push_back(t);
+        }
+        Self {
+            oya,
+            queues,
+            unreachable: Vec::new(),
+        }
+    }
+
+    /// Tiles that can still be drawn.
+    pub fn remaining(&self) -> usize {
+        self.queues.iter().map(VecDeque::len).sum()
+    }
+
+    /// The tile `seat` draws next, and where it comes from.
+    pub fn draw(&mut self, seat: u8) -> Option<u8> {
+        let s = seat as usize % 4;
+        if let Some(t) = self.queues[s].pop_front() {
+            return Some(t);
+        }
+        // Overflow: the back of the longest other queue, the first one after `s` on ties.
+        let donor = (1..4)
+            .map(|i| (s + i) % 4)
+            .fold(None::<usize>, |best, c| match best {
+                Some(b) if self.queues[b].len() >= self.queues[c].len() => Some(b),
+                _ => Some(c),
+            })?;
+        self.queues[donor].pop_back()
+    }
+
+    /// One more kan: take a tile out of reach. Returns it.
+    pub fn kan(&mut self) -> Option<u8> {
+        let start = self.unreachable.len() % 4;
+        for i in 0..4 {
+            let seat = (self.oya as usize + KAN_TAKES_FROM[(start + i) % 4]) % 4;
+            if let Some(t) = self.queues[seat].pop_back() {
+                self.unreachable.push(t);
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    /// The reachable tiles interleaved the way a game without calls would draw them
+    /// (the first tile of each queue from oya, the second of each, ...), then the
+    /// unreachable ones. This is the single-sequence view of the wall used by
+    /// `remaining_wall().live`; it is *not* the draw order once calls were made.
+    pub fn canonical_live(&self) -> Vec<u8> {
+        let longest = self.queues.iter().map(VecDeque::len).max().unwrap_or(0);
+        let mut out = Vec::with_capacity(self.remaining() + self.unreachable.len());
+        for j in 0..longest {
+            for off in 0..4 {
+                if let Some(&t) = self.queues[(self.oya as usize + off) % 4].get(j) {
+                    out.push(t);
+                }
+            }
+        }
+        out.extend(&self.unreachable);
+        out
+    }
+
+    /// The queues by absolute seat, next draw first.
+    pub fn seat_queues(&self) -> [Vec<u8>; 4] {
+        std::array::from_fn(|s| self.queues[s].iter().copied().collect())
     }
 }
 

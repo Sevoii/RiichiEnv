@@ -1526,6 +1526,7 @@ impl GameState {
             // Rinshan tiles are at the beginning of the wall vector (0-3)
             let t = self.wall.tiles.remove(0);
             self.wall.drawable_count -= 1;
+            self.wall.stable_kan();
             self.players[p_idx].hand.push(t);
             self.drawn_tile = Some(t);
             self.wall.rinshan_draw_count += 1;
@@ -1589,9 +1590,8 @@ impl GameState {
             self._trigger_ryukyoku("exhaustive_draw");
             return;
         }
-        if let Some(t) = self.wall.tiles.pop() {
-            self.wall.drawable_count -= 1;
-            let pid = self.current_player;
+        let pid = self.current_player;
+        if let Some(t) = self.wall.draw_live(pid) {
             self.players[pid as usize].hand.push(t);
             self.drawn_tile = Some(t);
             self.needs_tsumo = false;
@@ -1813,6 +1813,9 @@ impl GameState {
 
         // 14 = dead wall tiles (2 rinshan stacks + 5 dora stacks)
         self.wall.drawable_count = (self.wall.tiles.len() as u8) - 14;
+        if self.rule.stable_wall {
+            self.wall.init_stable(oya);
+        }
 
         // Record kyoku start offsets so get_observation() can return
         // the full round history (not just incremental deltas).
@@ -1862,8 +1865,7 @@ impl GameState {
         self.active_players = vec![self.oya];
 
         // Draw 14th tile for Oya
-        if let Some(t) = self.wall.tiles.pop() {
-            self.wall.drawable_count -= 1;
+        if let Some(t) = self.wall.draw_live(self.oya) {
             self.players[self.oya as usize].hand.push(t);
             self.drawn_tile = Some(t);
             self.needs_tsumo = false;
