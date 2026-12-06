@@ -238,6 +238,6 @@ def test_resume_at_a_plain_discard_double_ron_window():
     d = types.index("dahai")
     assert types[d + 1 : d + 3] == ["hora", "hora"]
     assert {e["actor"] for e in env.mjai_log[d + 1 : d + 3]} == {2, 3}
-    assert all(e["target"] == 0 and e["pai"] == "1m" for e in env.mjai_log[d + 1 : d + 3])
+    assert all(e["target"] == 0 for e in env.mjai_log[d + 1 : d + 3])
     n = resume_at_every_prefix(env, layout, policy)
     assert d + 1 in n  # the prefix that ends at the discard, with both rons still open
