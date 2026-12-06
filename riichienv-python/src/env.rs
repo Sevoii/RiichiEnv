@@ -29,6 +29,7 @@ use riichienv_core::rule::GameRule;
 use riichienv_core::state::GameState;
 use riichienv_core::state::legal_actions::GameStateLegalActions;
 use riichienv_core::state::mjai_output::MjaiOptions;
+use riichienv_core::state::oracle::OracleSnapshot;
 use riichienv_core::state::results::RoundResult;
 use riichienv_core::state::resume::RemainingWall;
 use riichienv_core::state::wall::WallLayout;
@@ -936,6 +937,24 @@ impl RiichiEnv {
             GameStateVariant::FourPlayer(s) => Ok(s.round_results.clone()),
             GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
                 "round_results is 4-player only",
+            )),
+        }
+    }
+
+    /// A full-information snapshot of the round in progress: every hand, meld and discard,
+    /// the live wall in draw order, the rinshan tiles, and the dora and ura indicators.
+    ///
+    /// `seat`, if given, is checked and recorded (`snapshot.seat`); the contents are the same
+    /// for every seat and indexed by absolute seat. 4-player only, and not in event mode,
+    /// where the wall is not known.
+    #[pyo3(signature = (seat=None))]
+    pub fn oracle_snapshot(&self, seat: Option<u8>) -> PyResult<OracleSnapshot> {
+        match &self.variant {
+            GameStateVariant::FourPlayer(s) => {
+                s.oracle_snapshot(seat).map_err(PyValueError::new_err)
+            }
+            GameStateVariant::ThreePlayer(_) => Err(PyNotImplementedError::new_err(
+                "oracle_snapshot is 4-player only",
             )),
         }
     }

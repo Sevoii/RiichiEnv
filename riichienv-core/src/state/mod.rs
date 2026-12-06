@@ -14,6 +14,7 @@ pub mod event_handler;
 pub mod game_mode;
 pub mod legal_actions;
 pub mod mjai_output;
+pub mod oracle;
 pub mod player;
 pub mod results;
 pub mod resume;

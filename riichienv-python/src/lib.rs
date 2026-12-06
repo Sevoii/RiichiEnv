@@ -66,6 +66,7 @@ fn _riichienv(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<riichienv_core::state::wall::WallLayout>()?;
     m.add_class::<riichienv_core::state::resume::RemainingWall>()?;
     m.add_class::<riichienv_core::yaku::Yaku>()?;
+    m.add_class::<riichienv_core::state::oracle::OracleSnapshot>()?;
     m.add_class::<riichienv_core::state::results::DrawReason>()?;
     m.add_class::<riichienv_core::state::results::YakuScore>()?;
     m.add_class::<riichienv_core::state::results::WinRecord>()?;

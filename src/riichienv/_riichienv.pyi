@@ -174,6 +174,57 @@ class RoundResult:
     def pot_award(self) -> tuple[int, int] | None:
         """Last round of a game that ended with riichi sticks on the table: the top seat and the points it took."""
 
+class OracleSnapshot:
+    """A full-information view of the round in progress (Tile136 throughout).
+
+    Hands, melds, discards and ``riichi`` are indexed by absolute seat. ``live_wall`` is what can still be
+    drawn, next draw first; ``rinshan`` the rinshan tiles left, next first; ``dora_indicators`` the revealed
+    indicators and ``unrevealed_dora_indicators`` the ones that come next; ``ura_indicators`` all five, the
+    ``i``-th under the ``i``-th dora indicator.
+    """
+
+    @property
+    def seat(self) -> int | None:
+        """The seat the snapshot was asked for; the contents do not depend on it."""
+    @property
+    def round_wind(self) -> int: ...
+    @property
+    def kyoku(self) -> int: ...
+    @property
+    def oya(self) -> int: ...
+    @property
+    def honba(self) -> int: ...
+    @property
+    def riichi_sticks(self) -> int: ...
+    @property
+    def scores(self) -> list[int]: ...
+    @property
+    def current_player(self) -> int: ...
+    @property
+    def phase(self) -> Phase: ...
+    @property
+    def drawn_tile(self) -> int | None: ...
+    @property
+    def last_discard(self) -> tuple[int, int] | None: ...
+    @property
+    def hands(self) -> list[list[int]]: ...
+    @property
+    def melds(self) -> list[list[Meld]]: ...
+    @property
+    def discards(self) -> list[list[int]]: ...
+    @property
+    def riichi(self) -> list[bool]: ...
+    @property
+    def live_wall(self) -> list[int]: ...
+    @property
+    def rinshan(self) -> list[int]: ...
+    @property
+    def dora_indicators(self) -> list[int]: ...
+    @property
+    def unrevealed_dora_indicators(self) -> list[int]: ...
+    @property
+    def ura_indicators(self) -> list[int]: ...
+
 class RemainingWall:
     """The tiles still in the wall in the middle of a round."""
 
@@ -1052,6 +1103,8 @@ class RiichiEnv:
         kyoku: int | None = None,
     ) -> dict[int, Observation]:
         """Start any round (4-player) from ``layout``; ``kyoku``, if given, must be ``oya + 1``."""
+    def oracle_snapshot(self, seat: int | None = None) -> OracleSnapshot:
+        """Everything about the round in progress, hidden hands and wall included (4-player, not event mode)."""
     def round_results(self) -> list[RoundResult]:
         """The outcome of every round of the current game so far (4-player); cleared by ``reset``."""
     def get_wall_layout(self) -> WallLayout | None:
@@ -1119,6 +1172,7 @@ __all__ = [
     "WinRecord",
     "DrawRecord",
     "RoundResult",
+    "OracleSnapshot",
     "round_wall",
     "WinResult",
     "HandEvaluator",
