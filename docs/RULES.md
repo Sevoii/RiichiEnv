@@ -75,6 +75,12 @@ The dealer's 14 starting tiles have no real winning tile, but some yakuman depen
 |------|-------------|
 | `.heavenly_hand_picks_best_win_tile` | Whether a heavenly hand is scored with the highest-paying of the dealer's 14 tiles as the winning tile (Mahjong Soul). If false, the last dealt tile is the winning tile. |
 
+## Stable Draw Wall
+
+| Flag | Description |
+|------|-------------|
+| `.stable_wall` | Off by default. Each seat draws from its own queue of the live wall, so other seats' calls do not change what it draws (duplicate evaluation). Four-player only. See the "Stable draw wall" section of the README for the overflow and kan rules. |
+
 ## Kan Dora Reveal Timing
 
 The timing of kan dora revelation is fixed and defines an invariant event order in the mjai event stream. The behavior differs between closed kan (ankan) and open kan (daiminkan/kakan):
