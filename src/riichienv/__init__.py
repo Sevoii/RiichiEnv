@@ -9,8 +9,11 @@ from ._riichienv import (
     Observation,
     Observation3P,
     Phase,
+    RemainingWall,
     RiichiEnv,
     Score,
+    SeedMode,
+    WallLayout,
     Wind,
     WinResult,
     WinResultContext,
@@ -23,6 +26,7 @@ from ._riichienv import (
     get_yaku_by_id,
     parse_hand,
     parse_tile,
+    round_wall,
 )
 from .action import Action, Action3P, ActionType
 from .game_mode import GameType
@@ -68,6 +72,10 @@ __all__ = [
     "ActionType",
     "RiichiEnv",
     "GameRule",
+    "SeedMode",
+    "WallLayout",
+    "RemainingWall",
+    "round_wall",
     "Phase",
     "GameType",
     "WinResult",

@@ -14,12 +14,13 @@ pub mod event_handler;
 pub mod game_mode;
 pub mod legal_actions;
 pub mod player;
+pub mod resume;
 pub mod wall;
 use event_handler::GameStateEventHandler;
 use game_mode::GameModeConfig;
 use legal_actions::GameStateLegalActions;
 use player::PlayerState;
-use wall::WallState;
+use wall::{SeedMode, WallState};
 
 const NP: usize = 4;
 
@@ -173,6 +174,12 @@ impl GameState {
             ev.insert("type".to_string(), Value::String("start_game".to_string()));
             self._push_mjai_event(Value::Object(ev));
         }
+    }
+
+    /// Re-seed the game. Every later round wall follows from `seed` alone.
+    pub fn set_seed(&mut self, seed: Option<u64>) {
+        self.seed = seed;
+        self.wall.set_seed(seed);
     }
 
     pub fn get_observation(&mut self, player_id: u8) -> Observation {
@@ -1686,6 +1693,8 @@ impl GameState {
 
         if let Some(w) = wall {
             self.wall.load_wall(w);
+        } else if let (Some(seed), SeedMode::PerRound) = (self.seed, self.rule.seed_mode) {
+            self.wall.load_round_wall(seed, round_wind, oya + 1, honba);
         } else {
             self.wall.shuffle();
         }

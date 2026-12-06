@@ -6,6 +6,48 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from riichienv.visualizer import GameViewer
 
+class SeedMode:
+    """How a seeded game derives each round's wall."""
+
+    PerRound: SeedMode
+    Legacy: SeedMode
+
+class WallLayout:
+    """The 136 tiles of a round by role; see ``round_wall`` and ``riichienv-core/src/state/wall.rs``."""
+
+    def __init__(
+        self, haipai: list[list[int]], live: list[int], rinshan: list[int], dora_ind: list[int], ura_ind: list[int]
+    ) -> None: ...
+    @property
+    def haipai(self) -> list[list[int]]: ...
+    @property
+    def live(self) -> list[int]: ...
+    @property
+    def rinshan(self) -> list[int]: ...
+    @property
+    def dora_ind(self) -> list[int]: ...
+    @property
+    def ura_ind(self) -> list[int]: ...
+    @staticmethod
+    def from_permutation(perm: list[int]) -> WallLayout: ...
+    def to_permutation(self) -> list[int]: ...
+
+class RemainingWall:
+    """The tiles still in the wall in the middle of a round."""
+
+    def __init__(self, live: list[int], rinshan: list[int], dora_ind: list[int], ura_ind: list[int]) -> None: ...
+    @property
+    def live(self) -> list[int]: ...
+    @property
+    def rinshan(self) -> list[int]: ...
+    @property
+    def dora_ind(self) -> list[int]: ...
+    @property
+    def ura_ind(self) -> list[int]: ...
+
+def round_wall(game_seed: int, round_wind: int, kyoku: int, honba: int) -> list[int]:
+    """The wall of a round as a pure function of the game seed and the round (``load_wall`` format)."""
+
 class GameRule:
     allows_ron_on_ankan_for_kokushi_musou: bool
     is_kokushi_musou_13machi_double: bool
@@ -17,6 +59,7 @@ class GameRule:
     kuikae_forbidden: bool
     dealer_first_discard_is_tedashi: bool
     heavenly_hand_picks_best_win_tile: bool
+    seed_mode: SeedMode
     def __init__(
         self,
         allows_ron_on_ankan_for_kokushi_musou: bool = False,
@@ -29,6 +72,7 @@ class GameRule:
         kuikae_forbidden: bool = True,
         dealer_first_discard_is_tedashi: bool = False,
         heavenly_hand_picks_best_win_tile: bool = False,
+        seed_mode: SeedMode = ...,
     ) -> None: ...
     @staticmethod
     def default_tenhou() -> GameRule: ...
@@ -833,6 +877,22 @@ class RiichiEnv:
     def reset(
         self, oya: int | None = None, honba: int | None = None, *args: Any, **kwargs: Any
     ) -> dict[int, Observation]: ...
+    def start_round(
+        self,
+        layout: WallLayout,
+        scores: list[int],
+        round_wind: int,
+        oya: int,
+        honba: int = 0,
+        kyotaku: int = 0,
+        kyoku: int | None = None,
+    ) -> dict[int, Observation]:
+        """Start any round (4-player) from ``layout``; ``kyoku``, if given, must be ``oya + 1``."""
+    def get_wall_layout(self) -> WallLayout | None:
+        """The layout the current round was dealt from; ``None`` in event mode."""
+    def get_remaining_wall(self) -> RemainingWall: ...
+    def start_from_events(self, events: list[dict[str, Any] | str], remaining: RemainingWall) -> dict[int, Observation]:
+        """Resume a round from its mjai events so far (unmasked, ``start_kyoku`` first) and the wall left."""
     def step(self, actions: dict[int, Action | Action3P]) -> dict[int, Observation]: ...
     def done(self) -> bool: ...
     def get_observations(self, players: list[int] | None = None) -> dict[int, Observation]: ...
@@ -885,6 +945,10 @@ __all__ = [
     "Action3P",
     "ActionType",
     "GameRule",
+    "SeedMode",
+    "WallLayout",
+    "RemainingWall",
+    "round_wall",
     "WinResult",
     "HandEvaluator",
     "HandEvaluator3P",
