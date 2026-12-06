@@ -87,3 +87,96 @@ fn resume_rejects_a_wall_that_does_not_fit() {
             .contains("hidden")
     );
 }
+
+fn started_round() -> (
+    GameState,
+    Vec<Value>,
+    riichienv_core::state::resume::RemainingWall,
+) {
+    let layout = WallLayout::from_permutation(&round_wall(4, 0, 1, 0)).unwrap();
+    let mut orig = GameState::new(0, false, Some(1), 0, GameRule::default());
+    orig.start_round(&layout, [25000; 4], 0, 0, 0, 0).unwrap();
+    for _ in 0..6 {
+        scripted_step(&mut orig);
+    }
+    let events = parse(&orig.mjai_log);
+    let rem = orig.remaining_wall();
+    (orig, events, rem)
+}
+
+#[test]
+fn a_failed_resume_leaves_the_state_untouched() {
+    let (_, mut events, rem) = started_round();
+    let mut s = GameState::new(0, false, Some(9), 0, GameRule::default());
+    s.start_from_events(&events, &rem).unwrap();
+    let before = (
+        s.mjai_log.clone(),
+        s.players[0].hand.clone(),
+        s.current_player,
+        s.honba,
+    );
+    // Break an event late in the prefix, after the round has been dealt and replayed.
+    let last_dahai = events.iter().rposition(|e| e["type"] == "dahai").unwrap();
+    events[last_dahai]["pai"] = Value::String("C".into());
+    let err = s.start_from_events(&events, &rem).unwrap_err();
+    assert!(err.contains("(dahai): seat"), "{err}");
+    assert_eq!(
+        before,
+        (
+            s.mjai_log.clone(),
+            s.players[0].hand.clone(),
+            s.current_player,
+            s.honba
+        )
+    );
+}
+
+#[test]
+fn resume_checks_scores_and_kyotaku_strictly() {
+    let (_, events, rem) = started_round();
+    let mut s = GameState::new(0, false, Some(1), 0, GameRule::default());
+    let bad = |edit: &dyn Fn(&mut Value)| {
+        let mut e = events.clone();
+        let i = e.iter().position(|x| x["type"] == "start_kyoku").unwrap();
+        edit(&mut e[i]);
+        e
+    };
+    for (what, e) in [
+        (
+            "3 scores",
+            bad(&|k| k["scores"] = serde_json::json!([25000, 25000, 25000])),
+        ),
+        (
+            "5 scores",
+            bad(&|k| k["scores"] = serde_json::json!([25000, 25000, 25000, 25000, 0])),
+        ),
+        (
+            "float score",
+            bad(&|k| k["scores"] = serde_json::json!([25000, 25000.5, 25000, 25000])),
+        ),
+        (
+            "string score",
+            bad(&|k| k["scores"] = serde_json::json!([25000, "x", 25000, 25000])),
+        ),
+        (
+            "huge score",
+            bad(&|k| k["scores"] = serde_json::json!([25000, 4294967296i64, 25000, 25000])),
+        ),
+        (
+            "negative kyotaku",
+            bad(&|k| k["kyotaku"] = serde_json::json!(-1)),
+        ),
+        (
+            "huge kyotaku",
+            bad(&|k| k["kyotaku"] = serde_json::json!(4294967296i64)),
+        ),
+        ("honba 256", bad(&|k| k["honba"] = serde_json::json!(256))),
+        ("oya 4", bad(&|k| k["oya"] = serde_json::json!(4))),
+    ] {
+        assert!(
+            s.start_from_events(&e, &rem).is_err(),
+            "{what} was accepted"
+        );
+    }
+    s.start_from_events(&events, &rem).unwrap();
+}

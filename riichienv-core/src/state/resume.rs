@@ -97,7 +97,20 @@ impl GameState {
     /// is a discard somebody can claim, otherwise the action of the seat on turn (after
     /// the engine's own draw). A prefix may end between `reach` and its `dahai`: the
     /// riichi discard is then the pending decision. It may not end after the round ended.
+    ///
+    /// On an error `self` is left exactly as it was: the round is built on a copy.
     pub fn start_from_events(
+        &mut self,
+        events: &[Value],
+        remaining: &RemainingWall,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        next.start_from_events_in_place(events, remaining)?;
+        *self = next;
+        Ok(())
+    }
+
+    fn start_from_events_in_place(
         &mut self,
         events: &[Value],
         remaining: &RemainingWall,
@@ -123,15 +136,19 @@ impl GameState {
                 .and_then(Value::as_i64)
                 .ok_or_else(|| format!("start_kyoku has no integer {k}"))
         };
-        let oya = int(sk, "oya")?;
-        let honba = int(sk, "honba")?;
+        let oya = u8::try_from(int(sk, "oya")?)
+            .ok()
+            .filter(|&o| o < 4)
+            .ok_or("start_kyoku has an invalid oya")?;
+        let honba =
+            u8::try_from(int(sk, "honba")?).map_err(|_| "start_kyoku has an invalid honba")?;
         let kyotaku = match sk.get("kyotaku").or_else(|| sk.get("kyoutaku")) {
-            Some(v) => v.as_i64().ok_or("kyotaku is not an integer")?,
+            Some(v) => v
+                .as_i64()
+                .and_then(|k| u32::try_from(k).ok())
+                .ok_or("start_kyoku has an invalid kyotaku")?,
             None => return Err("start_kyoku has no kyotaku".to_string()),
         };
-        if !(0..4).contains(&oya) || !(0..=255).contains(&honba) || kyotaku < 0 {
-            return Err("start_kyoku has an invalid oya, honba or kyotaku".to_string());
-        }
         let round_wind = match sk.get("bakaze").and_then(Value::as_str) {
             Some("E") => 0,
             Some("S") => 1,
@@ -139,17 +156,17 @@ impl GameState {
             Some("N") => 3,
             _ => return Err("start_kyoku has an invalid bakaze".to_string()),
         };
-        let scores: Vec<i32> = sk
+        let raw_scores = sk
             .get("scores")
             .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_i64().map(|x| x as i32))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if scores.len() != 4 {
-            return Err("start_kyoku needs 4 scores".to_string());
+            .filter(|a| a.len() == 4)
+            .ok_or("start_kyoku needs exactly 4 scores")?;
+        let mut scores = [0i32; 4];
+        for (slot, v) in scores.iter_mut().zip(raw_scores) {
+            *slot = v
+                .as_i64()
+                .and_then(|x| i32::try_from(x).ok())
+                .ok_or_else(|| format!("start_kyoku score {v} is not a 32-bit integer"))?;
         }
         let tehais = sk
             .get("tehais")
@@ -288,15 +305,7 @@ impl GameState {
         layout.validate().map_err(|e| e.to_string())?;
 
         // Deal the round and replay the events through the engine.
-        let scores4: [i32; 4] = std::array::from_fn(|i| scores[i]);
-        self.start_round(
-            &layout,
-            scores4,
-            round_wind,
-            oya as u8,
-            honba as u8,
-            kyotaku as u32,
-        )?;
+        self.start_round(&layout, scores, round_wind, oya, honba, kyotaku)?;
         self.replay_prefix(events)
     }
 
