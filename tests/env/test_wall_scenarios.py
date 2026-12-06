@@ -218,3 +218,26 @@ def test_resume_at_riichi_boundaries():
     n = resume_at_every_prefix(env, layout, policy)
     # Prefixes that end at the announcement, the discard and the acceptance.
     assert {r + 1, r + 2, r + 3} <= set(n)
+
+
+def test_resume_at_a_plain_discard_double_ron_window():
+    junk0 = "2p 4p 6p 8p 1s 3s 5s 7s 9s N W S E"
+    junk1 = "2p 4p 6p 8p 1s 3s 5s 7s 9s N W C E"
+    seat2 = "2m 3m 4p 5p 6p 7s 8s 9s P P P 7m 7m"  # waits on 1m/4m, haku is the yaku
+    seat3 = "2m 3m 4s 5s 6s 7p 8p 9p F F F 5p 5p"  # same wait, hatsu is the yaku
+    layout = make_layout([junk0, junk1, seat2, seat3], live_head="1m")
+    env, obs = start(layout)
+
+    def ron(env, pid, legals):
+        acts = of_type(legals, ActionType.RON)
+        return acts[0] if acts else None
+
+    policy = scripted_policy(ron)
+    run(env, obs, policy)
+    types = [e["type"] for e in env.mjai_log]
+    d = types.index("dahai")
+    assert types[d + 1 : d + 3] == ["hora", "hora"]
+    assert {e["actor"] for e in env.mjai_log[d + 1 : d + 3]} == {2, 3}
+    assert all(e["target"] == 0 and e["pai"] == "1m" for e in env.mjai_log[d + 1 : d + 3])
+    n = resume_at_every_prefix(env, layout, policy)
+    assert d + 1 in n  # the prefix that ends at the discard, with both rons still open
